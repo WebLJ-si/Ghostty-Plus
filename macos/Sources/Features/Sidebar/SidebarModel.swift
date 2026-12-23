@@ -93,14 +93,22 @@ final class SidebarModel: ObservableObject {
         // Control characters would act as keys (Ctrl-C, Return) even inside a pinned command.
         guard !command.isEmpty, !Ghostty.Shell.containsControlCharacters(command),
               let view = inputSurface, let surface = view.surfaceModel else { return }
-        surface.sendText(command)
         // needsConfirmQuit is true whenever the shell is not known to be idle. Without shell
         // integration it is always true, so the command is typed but not run. That is the
         // safe default: the user presses Return themselves rather than running it blindly.
-        if !view.needsConfirmQuit {
+        let idle = !view.needsConfirmQuit
+        // Clear a half-typed line first, otherwise the command is appended to it and run.
+        if idle { clearPromptLine(surface) }
+        surface.sendText(command)
+        if idle {
             surface.sendKeyEvent(Ghostty.Input.KeyEvent(key: .enter))
         }
         Ghostty.moveFocus(to: view)
+    }
+
+    /// Ctrl-U clears whatever half-typed line is already at the prompt.
+    private func clearPromptLine(_ surface: Ghostty.Surface) {
+        surface.sendKeyEvent(Ghostty.Input.KeyEvent(key: .u, mods: .ctrl, unshiftedCodepoint: 0x75))
     }
 
     /// `cd` the focused terminal into `folder` (opens a new tab instead if it is busy).
@@ -114,8 +122,7 @@ final class SidebarModel: ObservableObject {
             newTab(folder: folder)
             return
         }
-        // Ctrl-U clears whatever half-typed line is already at the prompt.
-        surface.sendKeyEvent(Ghostty.Input.KeyEvent(key: .u, mods: .ctrl, unshiftedCodepoint: 0x75))
+        clearPromptLine(surface)
         surface.sendText("cd -- " + Ghostty.Shell.quote(folder))
         surface.sendKeyEvent(Ghostty.Input.KeyEvent(key: .enter))
         Ghostty.moveFocus(to: view)
