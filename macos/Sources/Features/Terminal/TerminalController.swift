@@ -1162,7 +1162,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         // SwiftUI focus chain.
         // The sidebar takes part of the window width, so add it to the requested terminal size.
         container.initialContentSize = focusedSurface?.initialSize.map {
-            NSSize(width: $0.width + (SidebarStore.shared.isVisible ? SidebarView.width : 0), height: $0.height)
+            NSSize(width: $0.width + (SidebarStore.shared.isVisible ? SidebarStore.shared.width : 0), height: $0.height)
         }
 
         window.contentView = container

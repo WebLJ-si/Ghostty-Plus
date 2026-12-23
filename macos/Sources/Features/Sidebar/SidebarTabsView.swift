@@ -29,7 +29,7 @@ struct SidebarTabsView: View {
             pinnedSection
                 .padding(.vertical, 8)
         }
-        .frame(width: 240)
+        .frame(maxWidth: .infinity)
     }
 
     // MARK: - Open tabs
