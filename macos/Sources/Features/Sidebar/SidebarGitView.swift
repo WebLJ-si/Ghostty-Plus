@@ -258,7 +258,7 @@ struct SidebarGitView: View {
                 .transition(.opacity)
             } else {
                 Button {
-                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.15)) { creating = true }
+                    withAnimation(reduceMotion ? nil : SidebarMotion.fade) { creating = true }
                 } label: {
                     Label("New Worktree", systemImage: "plus")
                         .font(.caption)
@@ -385,7 +385,7 @@ private struct CollapsibleSection<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Button {
-                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.15)) {
+                withAnimation(reduceMotion ? nil : SidebarMotion.fade) {
                     if isOpen { open.remove(id) } else { open.insert(id) }
                 }
             } label: {
@@ -393,7 +393,7 @@ private struct CollapsibleSection<Content: View>: View {
                     Image(systemName: "chevron.right")
                         .font(.caption2.weight(.semibold))
                         .rotationEffect(.degrees(isOpen ? 90 : 0))
-                        .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: isOpen)
+                        .animation(reduceMotion ? nil : SidebarMotion.fade, value: isOpen)
                         .accessibilityHidden(true)
                     Text(title)
                         .font(.caption.weight(.semibold))

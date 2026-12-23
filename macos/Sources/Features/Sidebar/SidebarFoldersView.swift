@@ -17,7 +17,7 @@ struct SidebarFoldersView: View {
         return store.recentFolders.filter { $0.localizedCaseInsensitiveContains(query) }
     }
 
-    private var animation: Animation? { reduceMotion ? nil : .easeInOut(duration: 0.2) }
+    private var animation: Animation? { reduceMotion ? nil : SidebarMotion.panel }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -174,7 +174,7 @@ private struct FolderRow: View {
         }
         .modifier(SidebarRowStyle(selected: false, hovering: hovering))
         .opacity(missing ? 0.45 : 1)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovering)
+        .animation(reduceMotion ? nil : SidebarMotion.hover, value: hovering)
         .onHover { hovering = $0 }
         .draggable(URL(fileURLWithPath: path))
         .contextMenu {

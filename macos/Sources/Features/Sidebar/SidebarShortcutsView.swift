@@ -149,7 +149,7 @@ private struct ShortcutRow: View {
     }
 
     private func setExpanded(_ id: Shortcut.ID?) {
-        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+        withAnimation(reduceMotion ? nil : SidebarMotion.panel) {
             expandedID = id
         }
     }
