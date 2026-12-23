@@ -251,10 +251,14 @@ enum GitRepo {
         else { return [] }
         return String(decoding: data, as: UTF8.self).split(separator: "\n").compactMap { line in
             let parts = line.split(separator: "\0", maxSplits: 1, omittingEmptySubsequences: false)
-            guard parts.count == 2 else { return nil }
+            guard parts.count == 2, isSwitchable(String(parts[1])) else { return nil }
             return Branch(name: String(parts[1]), isCurrent: parts[0] == "*")
         }
     }
+
+    /// `git switch NAME` has no reliable `--`, so a name that starts with a dash would be read as an
+    /// option. Such branches are hidden from the list.
+    static func isSwitchable(_ name: String) -> Bool { !name.hasPrefix("-") }
 
     // MARK: - Writing (only on explicit user action)
 

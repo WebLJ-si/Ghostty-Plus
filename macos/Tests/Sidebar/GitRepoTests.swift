@@ -102,6 +102,13 @@ struct GitRepoTests {
         #expect(parsed[1].branch == nil)
     }
 
+    @Test func hidesBranchesThatLookLikeOptions() {
+        #expect(!GitRepo.isSwitchable("-x"))
+        #expect(!GitRepo.isSwitchable("--detach"))
+        #expect(GitRepo.isSwitchable("feature/-x"))
+        #expect(GitRepo.isSwitchable("main"))
+    }
+
     @Test func checksBranchNames() {
         #expect(GitRepo.isSafeBranchName("feature/login-2"))
         #expect(!GitRepo.isSafeBranchName(""))
