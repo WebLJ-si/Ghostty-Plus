@@ -1,9 +1,23 @@
 import Foundation
 
-struct PinnedCommand: Identifiable, Codable, Equatable {
+enum PinKind: String, Codable {
+    case command, folder
+}
+
+/// Pin colors in rotation order. The UI maps each case to a system color.
+enum PinColor: String, Codable, CaseIterable {
+    case red, orange, yellow, green, teal, blue, pink, gray
+
+    var title: String { rawValue.capitalized }
+}
+
+/// A pinned command (`value` is the command text) or folder (`value` is an absolute path).
+struct Pin: Identifiable, Codable, Equatable {
     var id = UUID()
+    var kind: PinKind
     var name: String
-    var command: String
+    var value: String
+    var color: PinColor
 }
 
 enum SidebarPanel: String, CaseIterable {
@@ -35,11 +49,13 @@ final class SidebarStore: ObservableObject {
     @Published var panel: SidebarPanel = .tabs {
         didSet { defaults.set(panel.rawValue, forKey: Keys.panel) }
     }
-    @Published private(set) var commands: [PinnedCommand] = [] {
-        didSet { defaults.set(try? JSONEncoder().encode(commands), forKey: Keys.commands) }
+    /// Commands and folders in the order shown in the sidebar.
+    @Published private(set) var pins: [Pin] = [] {
+        didSet { savePins() }
     }
-    @Published private(set) var pinnedFolders: [String] = [] {
-        didSet { defaults.set(pinnedFolders, forKey: Keys.pinnedFolders) }
+    /// Index of the last color handed out; the next new pin gets the color after it.
+    private var colorCursor = 0 {
+        didSet { defaults.set(colorCursor, forKey: Keys.colorCursor) }
     }
     /// Most recent first, no duplicates, at most `recentLimit` entries.
     @Published private(set) var recentFolders: [String] = [] {
@@ -49,9 +65,17 @@ final class SidebarStore: ObservableObject {
     private enum Keys {
         static let isVisible = "GhosttySidebar.isVisible"
         static let panel = "GhosttySidebar.panel"
-        static let commands = "GhosttySidebar.commands"
-        static let pinnedFolders = "GhosttySidebar.pinnedFolders"
+        static let pins = "GhosttySidebar.pins"
+        static let colorCursor = "GhosttySidebar.pinColorCursor"
         static let recentFolders = "GhosttySidebar.recentFolders"
+        /// Pre-unification keys, read once by `migrateLegacyPins()` and then removed.
+        static let legacyCommands = "GhosttySidebar.commands"
+        static let legacyPinnedFolders = "GhosttySidebar.pinnedFolders"
+    }
+
+    private struct LegacyCommand: Decodable {
+        var name: String
+        var command: String
     }
 
     init(defaults: UserDefaults = .ghostty) {
@@ -60,49 +84,107 @@ final class SidebarStore: ObservableObject {
             isVisible = defaults.bool(forKey: Keys.isVisible)
         }
         panel = defaults.string(forKey: Keys.panel).flatMap(SidebarPanel.init(rawValue:)) ?? .tabs
-        commands = defaults.data(forKey: Keys.commands)
-            .flatMap { try? JSONDecoder().decode([PinnedCommand].self, from: $0) } ?? []
-        pinnedFolders = (defaults.stringArray(forKey: Keys.pinnedFolders) ?? []).compactMap(Self.normalized)
+        colorCursor = defaults.integer(forKey: Keys.colorCursor)
+        if defaults.object(forKey: Keys.pins) != nil {
+            let stored = defaults.data(forKey: Keys.pins)
+                .flatMap { try? JSONDecoder().decode([Pin].self, from: $0) } ?? []
+            pins = stored.compactMap(Self.validated)
+        } else {
+            migrateLegacyPins()
+        }
         recentFolders = Array((defaults.stringArray(forKey: Keys.recentFolders) ?? []).compactMap(Self.normalized)
             .prefix(Self.recentLimit))
     }
 
-    /// Ignores blank commands. A blank name falls back to the command text.
-    func addCommand(name: String, command: String) {
-        guard let (name, command) = Self.sanitized(name: name, command: command) else { return }
-        commands.append(PinnedCommand(name: name, command: command))
+    /// Pins a command. Blank commands are rejected; a blank name falls back to the command text.
+    /// A nil color takes the next one in rotation.
+    func addCommand(name: String, command: String, color: PinColor? = nil) {
+        guard var pin = Self.validated(Pin(kind: .command, name: name, value: command, color: nextColor))
+        else { return }
+        pin.color = takeColor(color)
+        pins.append(pin)
     }
 
-    func updateCommand(_ command: PinnedCommand) {
-        guard let index = commands.firstIndex(where: { $0.id == command.id }),
-              let (name, text) = Self.sanitized(name: command.name, command: command.command) else { return }
-        commands[index] = PinnedCommand(id: command.id, name: name, command: text)
+    /// Replaces the pin with the same id after validating it. Invalid edits are ignored.
+    func updatePin(_ pin: Pin) {
+        guard let index = pins.firstIndex(where: { $0.id == pin.id }),
+              pins[index].kind == pin.kind, let valid = Self.validated(pin) else { return }
+        pins[index] = valid
     }
 
-    func removeCommand(id: UUID) {
-        commands.removeAll { $0.id == id }
+    func remove(id: UUID) {
+        pins.removeAll { $0.id == id }
     }
 
-    /// Moves the command by `offset` positions, clamped to the list bounds.
-    func moveCommand(id: UUID, by offset: Int) {
-        guard let index = commands.firstIndex(where: { $0.id == id }) else { return }
-        var updated = commands
-        let item = updated.remove(at: index)
-        let target = min(max(index + offset, 0), updated.count)
-        updated.insert(item, at: target)
-        commands = updated
+    /// Moves the pin so it ends at `index` in the final list, clamped to the bounds.
+    func move(id: UUID, to index: Int) {
+        guard let from = pins.firstIndex(where: { $0.id == id }) else { return }
+        var updated = pins
+        let item = updated.remove(at: from)
+        updated.insert(item, at: min(max(index, 0), updated.count))
+        pins = updated
+    }
+
+    /// Moves the pin by `offset` positions, clamped to the list bounds.
+    func move(id: UUID, by offset: Int) {
+        guard let from = pins.firstIndex(where: { $0.id == id }) else { return }
+        move(id: id, to: from + offset)
+    }
+
+    /// Drag-and-drop reorder: places pin `id` directly before pin `target`.
+    func move(id: UUID, before target: UUID) {
+        guard id != target, let from = pins.firstIndex(where: { $0.id == id }),
+              let to = pins.firstIndex(where: { $0.id == target }) else { return }
+        move(id: id, to: from < to ? to - 1 : to)
+    }
+
+    /// The pin id carried by a drag, if it names a pin in this list. Anything else is not ours.
+    func pinID(fromDrop items: [String]) -> UUID? {
+        guard let text = items.first, let id = UUID(uuidString: text),
+              pins.contains(where: { $0.id == id }) else { return nil }
+        return id
+    }
+
+    /// Pins each dropped folder URL (Finder). Files, missing paths and duplicates are skipped.
+    /// Returns true when at least one folder was added.
+    func pinDroppedFolders(_ urls: [URL]) -> Bool {
+        var added = false
+        for url in urls where url.isFileURL {
+            var isDirectory: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory),
+                  isDirectory.boolValue else { continue }
+            added = pinFolder(path: url.path) || added
+        }
+        return added
+    }
+
+    /// Color the next new pin will get.
+    var nextColor: PinColor {
+        PinColor.allCases[colorCursor % PinColor.allCases.count]
     }
 
     func isPinned(folder: String) -> Bool {
-        Self.normalized(folder).map(pinnedFolders.contains) ?? false
+        Self.normalized(folder).map { path in
+            pins.contains { $0.kind == .folder && $0.value == path }
+        } ?? false
     }
 
+    /// Adds a folder pin unless it is already pinned. Returns true when a pin was added.
+    @discardableResult
+    func pinFolder(path: String) -> Bool {
+        guard let folder = Self.normalized(path), !isPinned(folder: folder) else { return false }
+        let name = Self.folderLabel(folder)
+        pins.append(Pin(kind: .folder, name: name, value: folder, color: takeColor(nil)))
+        return true
+    }
+
+    /// Pins the folder if it is not pinned, otherwise unpins it.
     func togglePin(folder: String) {
         guard let path = Self.normalized(folder) else { return }
-        if let index = pinnedFolders.firstIndex(of: path) {
-            pinnedFolders.remove(at: index)
+        if let index = pins.firstIndex(where: { $0.kind == .folder && $0.value == path }) {
+            pins.remove(at: index)
         } else {
-            pinnedFolders.append(path)
+            pinFolder(path: path)
         }
     }
 
@@ -117,6 +199,62 @@ final class SidebarStore: ObservableObject {
         recentFolders = []
     }
 
+    /// Takes the color for a new pin (the given one, or the next in rotation) and advances the cursor past it.
+    private func takeColor(_ chosen: PinColor?) -> PinColor {
+        let color = chosen ?? nextColor
+        colorCursor = (PinColor.allCases.firstIndex(of: color) ?? 0) + 1
+        return color
+    }
+
+    /// Pins saved before unification: commands first, then folders, colors in rotation. Runs once.
+    private func migrateLegacyPins() {
+        let commands = defaults.data(forKey: Keys.legacyCommands)
+            .flatMap { try? JSONDecoder().decode([LegacyCommand].self, from: $0) } ?? []
+        let folders = (defaults.stringArray(forKey: Keys.legacyPinnedFolders) ?? []).compactMap(Self.normalized)
+
+        var migrated: [Pin] = []
+        for command in commands {
+            if var pin = Self.validated(Pin(kind: .command, name: command.name, value: command.command, color: nextColor)) {
+                pin.color = takeColor(nil)
+                migrated.append(pin)
+            }
+        }
+        for folder in folders where !migrated.contains(where: { $0.kind == .folder && $0.value == folder }) {
+            migrated.append(Pin(kind: .folder, name: Self.folderLabel(folder), value: folder, color: takeColor(nil)))
+        }
+        pins = migrated
+        defaults.removeObject(forKey: Keys.legacyCommands)
+        defaults.removeObject(forKey: Keys.legacyPinnedFolders)
+        savePins()
+    }
+
+    private func savePins() {
+        defaults.set(try? JSONEncoder().encode(pins), forKey: Keys.pins)
+    }
+
+    /// The folder's name, or the full path for the root.
+    private static func folderLabel(_ path: String) -> String {
+        let name = (path as NSString).lastPathComponent
+        return name.isEmpty ? path : name
+    }
+
+    /// Checks a pin before it is stored: trims text, rejects a blank command or an invalid path.
+    /// A blank name falls back to the command text or the folder name. Views use it to enable Save.
+    static func validated(_ pin: Pin) -> Pin? {
+        switch pin.kind {
+        case .command:
+            let text = pin.value.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { return nil }
+            let label = pin.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            return Pin(id: pin.id, kind: .command, name: label.isEmpty ? text : label, value: text, color: pin.color)
+        case .folder:
+            guard let path = normalized(pin.value) else { return nil }
+            let label = pin.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            return Pin(id: pin.id, kind: .folder, name: label.isEmpty ? folderLabel(path) : label,
+                       value: path, color: pin.color)
+        }
+    }
+
     /// Absolute paths without control characters, trailing slashes removed (except "/").
     private static func normalized(_ path: String) -> String? {
         guard path.hasPrefix("/"), !Ghostty.Shell.containsControlCharacters(path) else { return nil }
@@ -125,13 +263,5 @@ final class SidebarStore: ObservableObject {
             result.removeLast()
         }
         return result
-    }
-
-    /// Trims both fields. Returns nil for a blank command; a blank name falls back to the command.
-    private static func sanitized(name: String, command: String) -> (String, String)? {
-        let text = command.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return nil }
-        let label = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        return (label.isEmpty ? text : label, text)
     }
 }
