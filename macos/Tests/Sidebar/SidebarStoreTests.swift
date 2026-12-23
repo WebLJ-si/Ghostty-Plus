@@ -322,4 +322,46 @@ struct SidebarStoreTests {
         let store = SidebarStore(defaults: defaults)
         #expect(store.recentFolders == ["/ok"])
     }
+
+    @Test func widthDefaultsAndPersistsOnSave() {
+        let defaults = makeDefaults()
+        let store = SidebarStore(defaults: defaults)
+        #expect(store.width == 240)
+
+        store.setWidth(330)
+        #expect(SidebarStore(defaults: defaults).width == 240)
+
+        store.saveWidth()
+        #expect(SidebarStore(defaults: defaults).width == 330)
+    }
+
+    @Test func widthIsClampedToRange() {
+        let store = SidebarStore(defaults: makeDefaults())
+        store.setWidth(10)
+        #expect(store.width == 180)
+        store.setWidth(900)
+        #expect(store.width == 520)
+    }
+
+    @Test func widthIsClampedToWindowLimit() {
+        #expect(SidebarStore.fit(400, limit: 250) == 250)
+        // A window too narrow for the minimum still gets the minimum sidebar width.
+        #expect(SidebarStore.fit(240, limit: 100) == 180)
+        #expect(SidebarStore.fit(240, limit: 1000) == 240)
+    }
+
+    @Test func resetRestoresDefaultAndSaves() {
+        let defaults = makeDefaults()
+        let store = SidebarStore(defaults: defaults)
+        store.setWidth(400)
+        store.resetWidth()
+        #expect(store.width == 240)
+        #expect(SidebarStore(defaults: defaults).width == 240)
+    }
+
+    @Test func storedWidthOutOfRangeIsClampedOnLoad() {
+        let defaults = makeDefaults()
+        defaults.set(9999.0, forKey: "GhosttySidebar.width")
+        #expect(SidebarStore(defaults: defaults).width == 520)
+    }
 }

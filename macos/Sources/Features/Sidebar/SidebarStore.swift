@@ -40,12 +40,19 @@ enum SidebarPanel: String, CaseIterable {
 final class SidebarStore: ObservableObject {
     static let shared = SidebarStore()
     static let recentLimit = 20
+    static let defaultWidth: CGFloat = 240
+    static let widthRange: ClosedRange<CGFloat> = 180...520
+    /// The terminal never gets narrower than this, whatever the sidebar width.
+    static let minTerminalWidth: CGFloat = 300
 
     private let defaults: UserDefaults
 
     @Published var isVisible = true {
         didSet { defaults.set(isVisible, forKey: Keys.isVisible) }
     }
+    /// Sidebar width in points, within `widthRange`. Changes while dragging are not saved;
+    /// `saveWidth()` persists the final value when the drag ends.
+    @Published private(set) var width: CGFloat = SidebarStore.defaultWidth
     @Published var panel: SidebarPanel = .tabs {
         didSet { defaults.set(panel.rawValue, forKey: Keys.panel) }
     }
@@ -68,6 +75,7 @@ final class SidebarStore: ObservableObject {
         static let pins = "GhosttySidebar.pins"
         static let colorCursor = "GhosttySidebar.pinColorCursor"
         static let recentFolders = "GhosttySidebar.recentFolders"
+        static let width = "GhosttySidebar.width"
         /// Pre-unification keys, read once by `migrateLegacyPins()` and then removed.
         static let legacyCommands = "GhosttySidebar.commands"
         static let legacyPinnedFolders = "GhosttySidebar.pinnedFolders"
@@ -85,6 +93,9 @@ final class SidebarStore: ObservableObject {
         }
         panel = defaults.string(forKey: Keys.panel).flatMap(SidebarPanel.init(rawValue:)) ?? .tabs
         colorCursor = defaults.integer(forKey: Keys.colorCursor)
+        if defaults.object(forKey: Keys.width) != nil {
+            width = Self.clamped(CGFloat(defaults.double(forKey: Keys.width)))
+        }
         if defaults.object(forKey: Keys.pins) != nil {
             let stored = defaults.data(forKey: Keys.pins)
                 .flatMap { try? JSONDecoder().decode([Pin].self, from: $0) } ?? []
@@ -94,6 +105,30 @@ final class SidebarStore: ObservableObject {
         }
         recentFolders = Array((defaults.stringArray(forKey: Keys.recentFolders) ?? []).compactMap(Self.normalized)
             .prefix(Self.recentLimit))
+    }
+
+    /// Sets the width for the drag in progress. Not saved; call `saveWidth()` when the drag ends.
+    /// `limit` is the widest the window allows (terminal minimum taken out); the value is clamped to it.
+    func setWidth(_ value: CGFloat, limit: CGFloat = .greatestFiniteMagnitude) {
+        width = Self.fit(value, limit: limit)
+    }
+
+    func saveWidth() {
+        defaults.set(Double(width), forKey: Keys.width)
+    }
+
+    func resetWidth() {
+        width = Self.defaultWidth
+        saveWidth()
+    }
+
+    /// Clamps to `widthRange`, then to `limit`. The minimum wins when the window is too narrow.
+    static func fit(_ value: CGFloat, limit: CGFloat) -> CGFloat {
+        min(max(clamped(value), widthRange.lowerBound), max(widthRange.lowerBound, limit))
+    }
+
+    private static func clamped(_ value: CGFloat) -> CGFloat {
+        min(max(value, widthRange.lowerBound), widthRange.upperBound)
     }
 
     /// Pins a command. Blank commands are rejected; a blank name falls back to the command text.
