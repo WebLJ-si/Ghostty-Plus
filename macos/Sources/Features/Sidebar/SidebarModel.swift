@@ -93,10 +93,9 @@ final class SidebarModel: ObservableObject {
         // Control characters would act as keys (Ctrl-C, Return) even inside a pinned command.
         guard !command.isEmpty, !Ghostty.Shell.containsControlCharacters(command),
               let view = inputSurface, let surface = view.surfaceModel else { return }
-        // needsConfirmQuit is true whenever the shell is not known to be idle. Without shell
-        // integration it is always true, so the command is typed but not run. That is the
-        // safe default: the user presses Return themselves rather than running it blindly.
-        let idle = !view.needsConfirmQuit
+        // A busy or unknown shell gets the command typed but not run. That is the safe default:
+        // the user presses Return themselves rather than running it blindly.
+        let idle = isIdle(view)
         // Clear a half-typed line first, otherwise the command is appended to it and run.
         if idle { clearPromptLine(surface) }
         surface.sendText(command)
@@ -104,6 +103,13 @@ final class SidebarModel: ObservableObject {
             surface.sendKeyEvent(Ghostty.Input.KeyEvent(key: .enter))
         }
         Ghostty.moveFocus(to: view)
+    }
+
+    /// True only when the shell is at its prompt. cursorIsAtPrompt works without shell
+    /// integration and regardless of confirm-close-surface. needsConfirmQuit keeps `always`
+    /// and read-only surfaces counted as busy.
+    private func isIdle(_ view: Ghostty.SurfaceView) -> Bool {
+        view.cursorIsAtPrompt && !view.needsConfirmQuit
     }
 
     /// Ctrl-U clears whatever half-typed line is already at the prompt.
@@ -115,10 +121,8 @@ final class SidebarModel: ObservableObject {
     func changeDirectory(to folder: String) {
         guard !Ghostty.Shell.containsControlCharacters(folder),
               let view = inputSurface, let surface = view.surfaceModel else { return }
-        // needsConfirmQuit is always true without shell integration, so cd opens a new tab there
-        // instead of typing into the existing one. This is the safe behaviour: a busy or unknown
-        // shell is never sent keystrokes.
-        if view.needsConfirmQuit {
+        // A busy or unknown shell opens a new tab instead of receiving keystrokes.
+        if !isIdle(view) {
             newTab(folder: folder)
             return
         }

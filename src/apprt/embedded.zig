@@ -2036,6 +2036,16 @@ pub const CAPI = struct {
         return surface.core_surface.child_exited;
     }
 
+    /// Returns true if the shell reports its cursor is at a prompt. Unlike
+    /// ghostty_surface_needs_confirm_quit this ignores confirm-close-surface.
+    export fn ghostty_surface_cursor_is_at_prompt(surface: *Surface) bool {
+        const core = &surface.core_surface;
+        if (core.child_exited) return false;
+        core.renderer_state.mutex.lockUncancelable(global.io());
+        defer core.renderer_state.mutex.unlock(global.io());
+        return core.io.terminal.cursorIsAtPrompt();
+    }
+
     /// Returns true if the surface has a selection.
     export fn ghostty_surface_has_selection(surface: *Surface) bool {
         return surface.core_surface.hasSelection();
