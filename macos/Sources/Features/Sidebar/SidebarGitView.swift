@@ -15,7 +15,7 @@ struct SidebarGitView: View {
     @State private var creating = false
     @State private var newName = ""
     @State private var createdPath: String?
-    @State private var pendingRemove: GitRepo.Worktree?
+    @State private var pendingRemove: RemovePlan?
     @State private var message: String?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -45,11 +45,11 @@ struct SidebarGitView: View {
                 try? await Task.sleep(for: .seconds(5))
             }
         }
-        .alert("Remove Worktree?", isPresented: presence($pendingRemove), presenting: pendingRemove) { wt in
-            Button("Remove", role: .destructive) { remove(wt) }
+        .alert("Remove Worktree?", isPresented: presence($pendingRemove), presenting: pendingRemove) { plan in
+            Button("Remove", role: .destructive) { remove(plan.worktree) }
             Button("Cancel", role: .cancel) {}
-        } message: { wt in
-            Text("\(wt.path) will be deleted. Git refuses if it has uncommitted changes.")
+        } message: { plan in
+            Text(removeMessage(plan))
         }
         .alert("Worktree Created", isPresented: presence($createdPath), presenting: createdPath) { path in
             Button("Open in New Tab") { model.newTab(folder: path) }
@@ -236,7 +236,7 @@ struct SidebarGitView: View {
                     }
                     if !wt.isMain && !wt.isCurrent {
                         Divider()
-                        Button("Remove Worktree…", role: .destructive) { pendingRemove = wt }
+                        Button("Remove Worktree…", role: .destructive) { prepareRemove(wt) }
                     }
                 }
             }
@@ -361,6 +361,14 @@ struct SidebarGitView: View {
         }
     }
 
+    /// Lists what the removal would delete first, so the alert can name it.
+    private func prepareRemove(_ wt: GitRepo.Worktree) {
+        message = nil
+        background({ try GitRepo.removalLeftovers(path: wt.path) }) { leftovers in
+            pendingRemove = RemovePlan(worktree: wt, leftovers: leftovers)
+        }
+    }
+
     private func remove(_ wt: GitRepo.Worktree) {
         guard let root = snapshot?.root else { return }
         message = nil
@@ -368,6 +376,23 @@ struct SidebarGitView: View {
             refreshCount += 1
         }
     }
+
+    private func removeMessage(_ plan: RemovePlan) -> String {
+        var text = "\(plan.worktree.path) will be deleted. Git refuses if it has uncommitted changes."
+        let count = plan.leftovers.count
+        guard count > 0 else { return text }
+        let shown = plan.leftovers.prefix(5).joined(separator: ", ")
+        let more = count > 5 ? " and \(count - 5) more" : ""
+        text += "\n\nIt also deletes \(count) ignored or untracked \(count == 1 ? "file" : "files"): \(shown)\(more)."
+        return text
+    }
+}
+
+/// A worktree about to be removed, with the ignored and untracked entries its removal deletes.
+private struct RemovePlan: Identifiable {
+    let worktree: GitRepo.Worktree
+    let leftovers: [String]
+    var id: String { worktree.path }
 }
 
 /// Disclosure section with a chevron header. The body is removed when collapsed.

@@ -239,6 +239,22 @@ struct GitRepoTests {
         #expect(!FileManager.default.fileExists(atPath: marker))
     }
 
+    @Test func removalLeftoversNamesIgnoredAndUntrackedFiles() throws {
+        let dir = try makeRepo()
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        try "*.log\n".write(toFile: dir + "/.gitignore", atomically: true, encoding: .utf8)
+        _ = try git(["add", ".gitignore"], in: dir)
+        _ = try git(["commit", "-q", "-m", "ignore"], in: dir)
+        let path = try GitRepo.worktreeAdd(name: "leftovers", root: dir, mainPath: dir)
+        #expect(try GitRepo.removalLeftovers(path: path).isEmpty)
+
+        try "x\n".write(toFile: path + "/build.log", atomically: true, encoding: .utf8)
+        try "y\n".write(toFile: path + "/notes.txt", atomically: true, encoding: .utf8)
+        try FileManager.default.createDirectory(atPath: path + "/deep/dir", withIntermediateDirectories: true)
+        try "z\n".write(toFile: path + "/deep/dir/inner.txt", atomically: true, encoding: .utf8)
+        #expect(try GitRepo.removalLeftovers(path: path).sorted() == ["build.log", "deep/dir/inner.txt", "notes.txt"])
+    }
+
     @Test func unreadableConfigStopsGit() throws {
         let dir = try makeRepo()
         defer { try? FileManager.default.removeItem(atPath: dir) }

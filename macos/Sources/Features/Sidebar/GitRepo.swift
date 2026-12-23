@@ -275,6 +275,31 @@ enum GitRepo {
         return path
     }
 
+    /// Ignored and untracked entries in a worktree. `git worktree remove` deletes them without asking,
+    /// so the UI names them before the user confirms. Every file is listed, not just directories.
+    static func removalLeftovers(path: String) throws -> [String] {
+        guard let overrides = filterOverrides(in: path) else {
+            throw Failure(message: "Could not read this worktree's git config.")
+        }
+        let result = run(["status", "--porcelain", "--ignored", "-z", "--ignore-submodules=all"], in: path,
+                         overrides: overrides + ["-c", "status.showUntrackedFiles=all"])
+        guard result.status == 0, let data = result.data else { throw Failure(message: result.errorText) }
+        var names: [String] = []
+        let tokens = String(decoding: data, as: UTF8.self).split(separator: "\0")
+        var i = 0
+        while i < tokens.count {
+            let entry = tokens[i]
+            i += 1
+            // "XY path" entries: "??" is untracked, "!!" is ignored. A rename or copy is followed by its source path.
+            if entry.hasPrefix("!! ") || entry.hasPrefix("?? ") {
+                names.append(String(entry.dropFirst(3)))
+            } else if entry.first == "R" || entry.first == "C" {
+                i += 1
+            }
+        }
+        return names
+    }
+
     /// Removes a linked worktree. Git refuses dirty or locked worktrees, and so do we: no --force.
     static func worktreeRemove(path: String, root: String) throws {
         guard let overrides = filterOverrides(in: root) else {
