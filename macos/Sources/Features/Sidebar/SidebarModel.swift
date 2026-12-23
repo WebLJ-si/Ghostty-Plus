@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import GhosttyKit
 
 struct SidebarTab: Identifiable, Equatable {
     let id: ObjectIdentifier
