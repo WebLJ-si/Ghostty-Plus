@@ -68,6 +68,9 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
     /// The notification cancellable for focused surface property changes.
     private var surfaceAppearanceCancellables: Set<AnyCancellable> = []
 
+    /// Keeps the container's fallback content size in step with the sidebar's width and visibility.
+    private var sidebarSizeCancellable: AnyCancellable?
+
     init(_ ghostty: Ghostty.App,
          withBaseConfig base: Ghostty.SurfaceConfiguration? = nil,
          withSurfaceTree tree: SplitTree<Ghostty.SurfaceView>? = nil,
@@ -1161,9 +1164,17 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         // without waiting for @FocusedValue to propagate through the
         // SwiftUI focus chain.
         // The sidebar takes part of the window width, so add it to the requested terminal size.
-        container.initialContentSize = focusedSurface?.initialSize.map {
+        // The terminal's own size is fixed here; the sidebar part is added whenever it changes.
+        let terminalSize = focusedSurface?.initialSize
+        container.initialContentSize = terminalSize.map {
             NSSize(width: $0.width + (SidebarStore.shared.isVisible ? SidebarStore.shared.width : 0), height: $0.height)
         }
+        sidebarSizeCancellable = Publishers.CombineLatest(SidebarStore.shared.$width, SidebarStore.shared.$isVisible)
+            .sink { [weak container] width, visible in
+                container?.initialContentSize = terminalSize.map {
+                    NSSize(width: $0.width + (visible ? width : 0), height: $0.height)
+                }
+            }
 
         window.contentView = container
 
