@@ -11,6 +11,10 @@ struct SidebarTab: Identifiable, Equatable {
     var canSplit: Bool = false
     /// True when the tab already has more than one split.
     var isSplit: Bool = false
+    /// The user-assigned tab color, shown as a dot on the row.
+    var tabColor: TerminalTabColor = .none
+    /// True when a split is zoomed, shown as a glyph on the row.
+    var isZoomed: Bool = false
 }
 
 /// Split actions offered in the Tabs panel. The first six create splits, the last two act on existing ones.
@@ -76,7 +80,9 @@ final class SidebarModel: ObservableObject {
                 pwd: (w.windowController as? TerminalController)?.focusedSurface?.pwd,
                 isSelected: w == selected,
                 canSplit: (w.windowController as? TerminalController)?.focusedSurface != nil,
-                isSplit: (w.windowController as? TerminalController)?.surfaceTree.isSplit ?? false
+                isSplit: (w.windowController as? TerminalController)?.surfaceTree.isSplit ?? false,
+                tabColor: (w as? TerminalWindow)?.tabColor ?? .none,
+                isZoomed: (w.windowController as? TerminalController)?.surfaceTree.isZoomed ?? false
             )
         }
         let newPwd = controller?.focusedSurface?.pwd
@@ -90,6 +96,23 @@ final class SidebarModel: ObservableObject {
 
     func close(tab: SidebarTab.ID) {
         (window(for: tab)?.windowController as? TerminalController)?.closeTab(nil)
+    }
+
+    /// Same prompt as Change Tab Title in the tab bar menu.
+    func rename(tab: SidebarTab.ID) {
+        (window(for: tab)?.windowController as? BaseTerminalController)?.promptTabTitle()
+    }
+
+    func setColor(_ color: TerminalTabColor, tab: SidebarTab.ID) {
+        (window(for: tab) as? TerminalWindow)?.tabColor = color
+    }
+
+    func moveToNewWindow(tab: SidebarTab.ID) {
+        window(for: tab)?.moveTabToNewWindow(nil)
+    }
+
+    func closeOtherTabs(tab: SidebarTab.ID) {
+        (window(for: tab)?.windowController as? TerminalController)?.closeOtherTabs(nil)
     }
 
     /// Open a new tab, optionally starting in `folder`. Defaults to the focused folder, like Cmd+T.

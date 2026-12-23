@@ -333,6 +333,10 @@ class TerminalWindow: NSWindow {
         guard let accessory = tabBarAccessory else { return }
         accessory.isHidden = hidden
         tabBarVisibilityDidChange(!hidden)
+
+        // Add/remove only fires when AppKit attaches or detaches the bar, so the reset zoom
+        // button has to follow the sidebar state here too.
+        if hidden { tabBarDidDisappear() } else { tabBarDidAppear() }
     }
 
     private func tabBarDidAppear() {

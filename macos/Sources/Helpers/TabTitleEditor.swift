@@ -74,13 +74,19 @@ final class TabTitleEditor: NSObject, NSTextFieldDelegate {
         }
     }
 
+    /// True while the sidebar hides the native tab bar. Its tab buttons are then invisible, so
+    /// clicks and inline edits must not reach them.
+    private var tabBarIsHidden: Bool {
+        (hostWindow as? TerminalWindow)?.tabBarAccessory?.isHidden == true
+    }
+
     /// Handles leftMouseDown events from the host window and begins inline edit if possible. If this
     /// returns true then the event was handled by the coordinator.
     func handleMouseDown(_ event: NSEvent) -> Bool {
         guard event.type == .leftMouseDown else { return false }
 
         // If we don't have a host window to look up the click, we do nothing.
-        guard let hostWindow else { return false }
+        guard let hostWindow, !tabBarIsHidden else { return false }
 
         // In native fullscreen, AppKit can route titlebar clicks through a detached
         // NSToolbarFullScreenWindow. Only allow clicks from the host window or its
@@ -141,6 +147,7 @@ final class TabTitleEditor: NSObject, NSTextFieldDelegate {
         // Resolve the visual tab button for the target tab window. We rely on visual order
         // since native tab view hierarchy order does not necessarily match what is on screen.
         guard let hostWindow,
+              !tabBarIsHidden,
               let tabbedWindows = hostWindow.tabbedWindows,
               let tabIndex = tabbedWindows.firstIndex(of: targetWindow),
               let tabButton = hostWindow.tabButtonsInVisualOrder()[safe: tabIndex],

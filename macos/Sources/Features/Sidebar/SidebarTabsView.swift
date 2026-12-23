@@ -69,12 +69,21 @@ struct SidebarTabsView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 2) {
                         ForEach(model.tabs) { tab in
-                            TabRow(tab: tab, selected: tab.isSelected, selection: selection) {
+                            TabRow(tab: tab, selected: tab.isSelected, selection: selection,
+                                   multipleTabs: model.tabs.count > 1) {
                                 model.select(tab: tab.id)
                             } onClose: {
                                 model.close(tab: tab.id)
                             } onSplit: { action in
                                 model.split(action, in: tab.id)
+                            } onRename: {
+                                model.rename(tab: tab.id)
+                            } onColor: { color in
+                                model.setColor(color, tab: tab.id)
+                            } onMoveToNewWindow: {
+                                model.moveToNewWindow(tab: tab.id)
+                            } onCloseOthers: {
+                                model.closeOtherTabs(tab: tab.id)
                             }
                             .transition(.opacity)
                         }
@@ -192,14 +201,27 @@ private struct TabRow: View {
     let selected: Bool
     /// Shared with the other rows so the selected highlight slides from one row to the next.
     let selection: Namespace.ID
+    /// Move to New Window and Close Other Tabs need a second tab.
+    let multipleTabs: Bool
     let onSelect: () -> Void
     let onClose: () -> Void
     let onSplit: (SidebarSplit) -> Void
+    let onRename: () -> Void
+    let onColor: (TerminalTabColor) -> Void
+    let onMoveToNewWindow: () -> Void
+    let onCloseOthers: () -> Void
 
     @State private var hovering = false
 
     var body: some View {
         HStack(spacing: 6) {
+            if let color = tab.tabColor.displayColor {
+                Circle()
+                    .fill(Color(color))
+                    .frame(width: 7, height: 7)
+                    .help(tab.tabColor.localizedName)
+            }
+
             Button(action: onSelect) {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(tab.title)
@@ -217,6 +239,14 @@ private struct TabRow: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+
+            if tab.isZoomed {
+                Image(systemName: "arrow.up.left.and.arrow.down.right")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .help("Split is zoomed")
+                    .accessibilityLabel("Split is zoomed")
+            }
 
             Button(action: onClose) {
                 Image(systemName: "xmark")
@@ -245,9 +275,22 @@ private struct TabRow: View {
         .animation(SidebarMotion.hover, value: hovering)
         .onHover { hovering = $0 }
         .contextMenu {
+            Button("Rename Tab…", action: onRename)
+            Menu("Tab Color") {
+                ForEach(TerminalTabColor.allCases, id: \.self) { color in
+                    Button { onColor(color) } label: {
+                        Label(color.localizedName, systemImage: color == tab.tabColor ? "checkmark" : "circle")
+                    }
+                }
+            }
             Menu("Split") {
                 SplitMenuItems(canSplit: tab.canSplit, isSplit: tab.isSplit, run: onSplit)
             }
+            Divider()
+            Button("Move to New Window", action: onMoveToNewWindow)
+                .disabled(!multipleTabs)
+            Button("Close Other Tabs", action: onCloseOthers)
+                .disabled(!multipleTabs)
         }
     }
 }
