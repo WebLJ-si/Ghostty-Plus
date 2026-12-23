@@ -12,6 +12,10 @@ final class CodexProvider: AgentProvider {
         let events: [AgentEvent]
         /// Start of the open turn (a task_started with no later task_complete), if any.
         let openSince: Date?
+        /// A task_complete was read in the tail, so the last turn is known to be closed.
+        let sawComplete: Bool
+        /// Time of the first row in the tail; a fallback start for a turn that began before the tail.
+        let firstDate: Date?
     }
 
     struct Meta {
@@ -22,6 +26,8 @@ final class CodexProvider: AgentProvider {
     private let home: URL
     private let rollouts = AgentFileCache<Rollout>()
     private let metas = AgentFileCache<Meta>()
+    /// Turn start seen for each open rollout, so a long turn keeps its start after task_started leaves the tail.
+    private var turnStarts: [String: Date] = [:]
 
     init(home: URL = FileManager.default.homeDirectoryForCurrentUser) {
         self.home = home
@@ -33,6 +39,7 @@ final class CodexProvider: AgentProvider {
             metas.endPoll()
         }
         var result: [AgentSession] = []
+        var open = Set<String>()
         let calendar = Calendar.current
         for dayOffset in [0, -1] {
             guard let day = calendar.date(byAdding: .day, value: dayOffset, to: now) else { continue }
@@ -50,7 +57,13 @@ final class CodexProvider: AgentProvider {
                     Self.parse(AgentFiles.tailLines(file))
                 }) else { continue }
 
-                let working = rollout.openSince != nil
+                // No task_complete and a fresh write: the turn is open, even if its task_started is outside the tail.
+                var start = rollout.openSince
+                if start == nil, !rollout.sawComplete {
+                    start = turnStarts[file.path] ?? rollout.firstDate ?? stat.created
+                }
+                if let start { turnStarts[file.path] = start; open.insert(file.path) }
+                let working = start != nil
                 guard working || age < AgentMonitor.lingerAfterStop else { continue }
                 let meta = metas.value(key: file.path, stamp: nil) { Self.readMeta(file) }
                 let cwd = meta?.cwd
@@ -60,13 +73,14 @@ final class CodexProvider: AgentProvider {
                     title: AgentFiles.folderName(cwd) ?? "Codex",
                     cwd: cwd,
                     parentID: nil,
-                    startedAt: rollout.openSince ?? stat.created,
+                    startedAt: start ?? stat.created,
                     finishedAt: working ? nil : stat.modified,
                     lastActivity: stat.modified,
                     events: Array(rollout.events.suffix(Self.eventLimit))
                 ))
             }
         }
+        turnStarts = turnStarts.filter { open.contains($0.key) }
         return result
     }
 
@@ -81,16 +95,19 @@ final class CodexProvider: AgentProvider {
     static func parse(_ lines: [AgentFiles.Line]) -> Rollout {
         var events: [AgentEvent] = []
         var openSince: Date?
+        var sawComplete = false
+        var firstDate: Date?
         for line in lines {
             guard let row = AgentFiles.object(line.text),
                   let payload = row["payload"] as? [String: Any] else { continue }
             let id = row["ordinal"].map { "\($0)" } ?? String(line.offset)
             let date = AgentFiles.date(row["timestamp"]) ?? Date()
+            firstDate = firstDate ?? date
             switch row["type"] as? String ?? "" {
             case "event_msg":
                 switch payload["type"] as? String ?? "" {
                 case "task_started": openSince = AgentFiles.date(payload["started_at"]) ?? date
-                case "task_complete": openSince = nil
+                case "task_complete": openSince = nil; sawComplete = true
                 default: break
                 }
             case "response_item":
@@ -99,7 +116,7 @@ final class CodexProvider: AgentProvider {
                 break
             }
         }
-        return Rollout(events: events, openSince: openSince)
+        return Rollout(events: events, openSince: openSince, sawComplete: sawComplete, firstDate: firstDate)
     }
 
     private static func event(_ payload: [String: Any], id: String, date: Date) -> AgentEvent? {

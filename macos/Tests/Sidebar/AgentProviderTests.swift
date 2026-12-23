@@ -234,8 +234,8 @@ struct AgentProviderTests {
         return home.appendingPathComponent(path)
     }
 
-    private func codexRollout(home: URL, now: Date, lines: [String], modified: Date) throws {
-        let meta = json(["timestamp": iso(now), "type": "session_meta",
+    private func codexRollout(home: URL, now: Date, lines: [String], modified: Date, metaAt: Date? = nil) throws {
+        let meta = json(["timestamp": iso(metaAt ?? now), "type": "session_meta",
                          "payload": ["id": "c1", "cwd": "/work/app", "thread_source": "user"]])
         let file = codexDay(home: home, now: now).appendingPathComponent("rollout-2026-test-c1.jsonl")
         try write(([meta] + lines).joined(separator: "\n") + "\n", to: file, modified: modified)
@@ -277,6 +277,46 @@ struct AgentProviderTests {
 
         let later = CodexProvider(home: home).sessions(now: now + 60)
         #expect(later.isEmpty)
+    }
+
+    @Test func longCodexTurnWithoutItsStartInTailIsStillWorking() throws {
+        let home = try makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let now = Date()
+        let first = Date(timeIntervalSince1970: Double(Int(now.timeIntervalSince1970) - 100))
+        // Enough output after the first turn rows to push them out of the 64 KB tail.
+        let filler = (0..<300).map { _ in
+            json(["timestamp": iso(first), "type": "response_item",
+                  "payload": ["type": "message", "role": "assistant", "content": [["text": String(repeating: "x", count: 400)]]]])
+        }
+        try codexRollout(home: home, now: now, lines: filler + [
+            json(["timestamp": iso(now), "type": "response_item",
+                  "payload": ["type": "message", "role": "assistant", "content": [["text": "Still running"]]]]),
+        ], modified: now, metaAt: first - 3600)
+        let session = try #require(CodexProvider(home: home).sessions(now: now).first)
+        #expect(session.isWorking)
+        #expect(abs(session.startedAt.timeIntervalSince(first)) < 1)
+    }
+
+    @Test func codexTurnStartIsRememberedWhenItLeavesTheTail() throws {
+        let home = try makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let now = Date()
+        let started = Int(now.timeIntervalSince1970) - 200
+        let provider = CodexProvider(home: home)
+        try codexRollout(home: home, now: now, lines: [
+            json(["type": "event_msg", "payload": ["type": "task_started", "started_at": started]]),
+        ], modified: now)
+        #expect(provider.sessions(now: now).first?.startedAt == Date(timeIntervalSince1970: TimeInterval(started)))
+
+        // The turn goes on; its task_started is no longer read.
+        try codexRollout(home: home, now: now, lines: [
+            json(["timestamp": iso(now), "type": "response_item",
+                  "payload": ["type": "function_call", "name": "exec_command", "arguments": json(["cmd": "ls"])]]),
+        ], modified: now)
+        let session = try #require(provider.sessions(now: now).first)
+        #expect(session.isWorking)
+        #expect(session.startedAt == Date(timeIntervalSince1970: TimeInterval(started)))
     }
 
     // MARK: Antigravity
