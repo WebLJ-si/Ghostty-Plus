@@ -222,6 +222,17 @@ private struct TabRow: View {
                     .help(tab.tabColor.localizedName)
             }
 
+            Group {
+                if let agent = tab.agent {
+                    AgentIcon(tool: agent)
+                } else {
+                    Image(nsImage: NSWorkspace.shared.icon(forFile: tab.pwd ?? NSHomeDirectory()))
+                        .resizable()
+                }
+            }
+            .frame(width: 18, height: 18)
+            .accessibilityHidden(true)
+
             Button(action: onSelect) {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(tab.title)

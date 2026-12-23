@@ -15,6 +15,8 @@ struct SidebarTab: Identifiable, Equatable {
     var tabColor: TerminalTabColor = .none
     /// True when a split is zoomed, shown as a glyph on the row.
     var isZoomed: Bool = false
+    /// The agent CLI running in the tab, shown as its icon; a folder icon otherwise.
+    var agent: AgentTool?
 }
 
 /// Split actions offered in the Tabs panel. The first six create splits, the last two act on existing ones.
@@ -82,7 +84,8 @@ final class SidebarModel: ObservableObject {
                 canSplit: (w.windowController as? TerminalController)?.focusedSurface != nil,
                 isSplit: (w.windowController as? TerminalController)?.surfaceTree.isSplit ?? false,
                 tabColor: (w as? TerminalWindow)?.tabColor ?? .none,
-                isZoomed: (w.windowController as? TerminalController)?.surfaceTree.isZoomed ?? false
+                isZoomed: (w.windowController as? TerminalController)?.surfaceTree.isZoomed ?? false,
+                agent: (w.windowController as? TerminalController)?.focusedSurface.flatMap(AgentPaneModel.tool(in:))
             )
         }
         let newPwd = controller?.focusedSurface?.pwd
