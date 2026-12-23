@@ -19,6 +19,7 @@ struct SidebarView: View {
                 ZStack { panel }
                     .frame(maxHeight: .infinity)
                     .clipped()
+                AgentDockView(monitor: .shared)
             }
             .frame(width: Self.width)
             .frame(maxHeight: .infinity)
