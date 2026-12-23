@@ -91,8 +91,10 @@ struct SidebarTabsView: View {
                     PinEditorView(existing: nil, kind: .command, defaultColor: store.nextColor) { pin in
                         store.addCommand(name: pin.name, command: pin.value, color: pin.color)
                         showingNewPin = false
+                        model.focusTerminal()
                     } onClose: {
                         showingNewPin = false
+                        model.focusTerminal()
                     }
                 }
             }
@@ -100,8 +102,10 @@ struct SidebarTabsView: View {
                 PinEditorView(existing: pin, kind: pin.kind, defaultColor: pin.color) { updated in
                     store.updatePin(updated)
                     editingPin = nil
+                    model.focusTerminal()
                 } onClose: {
                     editingPin = nil
+                    model.focusTerminal()
                 }
             }
 

@@ -267,11 +267,13 @@ struct SidebarGitView: View {
                         .font(.caption)
                         .focused($branchFocused)
                         .onSubmit { createWorktree(s) }
+                        .onExitCommand(perform: cancelCreate)
                         .accessibilityLabel("New branch name")
                     HStack(spacing: 6) {
                         Button("Create") { createWorktree(s) }
                             .disabled(!GitRepo.isSafeBranchName(newName) || busy != nil)
-                        Button("Cancel") { creating = false; newName = "" }
+                        Button("Cancel", action: cancelCreate)
+                            .keyboardShortcut(.cancelAction)
                     }
                     .controlSize(.small)
                 }
@@ -340,6 +342,12 @@ struct SidebarGitView: View {
         }
     }
 
+    private func cancelCreate() {
+        creating = false
+        newName = ""
+        model.focusTerminal()
+    }
+
     private func presence<T>(_ value: Binding<T?>) -> Binding<Bool> {
         Binding(get: { value.wrappedValue != nil }, set: { if !$0 { value.wrappedValue = nil } })
     }
@@ -382,6 +390,7 @@ struct SidebarGitView: View {
             creating = false
             createdPath = path
             refreshCount += 1
+            model.focusTerminal()
         }
     }
 

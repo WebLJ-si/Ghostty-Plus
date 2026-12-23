@@ -26,8 +26,10 @@ struct SidebarShortcutsView: View {
                         ShortcutEditorView(existing: nil) { name, template in
                             store.add(name: name, template: template)
                             showingNew = false
+                            model.focusTerminal()
                         } onClose: {
                             showingNew = false
+                            model.focusTerminal()
                         }
                     }
             }
@@ -40,8 +42,10 @@ struct SidebarShortcutsView: View {
                     updated.template = template
                     store.update(updated)
                     editing = nil
+                    model.focusTerminal()
                 } onClose: {
                     editing = nil
+                    model.focusTerminal()
                 }
             }
 
@@ -134,6 +138,7 @@ private struct ShortcutRow: View {
             if expanded {
                 ShortcutForm(shortcut: shortcut, model: model) {
                     setExpanded(nil)
+                    model.focusTerminal()
                 }
                 .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
             }

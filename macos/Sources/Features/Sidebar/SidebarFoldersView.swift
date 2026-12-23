@@ -34,6 +34,14 @@ struct SidebarFoldersView: View {
                 .textFieldStyle(.roundedBorder)
                 .padding(.horizontal, 8)
                 .accessibilityLabel("Filter recent folders")
+                // Return enters the first match, Esc clears the filter and returns to the terminal.
+                .onSubmit {
+                    if let first = filtered.first { model.changeDirectory(to: first) }
+                }
+                .onExitCommand {
+                    filter = ""
+                    model.focusTerminal()
+                }
 
             HStack {
                 Text("Recent")
