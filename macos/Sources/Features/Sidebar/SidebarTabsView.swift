@@ -19,6 +19,10 @@ struct SidebarTabsView: View {
         return !store.isPinned(folder: pwd)
     }
 
+    private var selectedTab: SidebarTab? {
+        model.tabs.first { $0.isSelected }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             tabsSection
@@ -37,10 +41,26 @@ struct SidebarTabsView: View {
     private var tabsSection: some View {
         VStack(alignment: .leading, spacing: 0) {
             SidebarPanelHeader("Open Tabs") {
-                Button { model.newTab() } label: { Image(systemName: "plus") }
-                    .buttonStyle(.borderless)
-                    .help("New Tab")
-                    .accessibilityLabel("New Tab")
+                HStack(spacing: 8) {
+                    Menu {
+                        SplitMenuItems(
+                            canSplit: selectedTab?.canSplit ?? false,
+                            isSplit: selectedTab?.isSplit ?? false
+                        ) { model.split($0) }
+                    } label: {
+                        Image(systemName: "rectangle.split.2x1")
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .help("Split")
+                    .accessibilityLabel("Split")
+
+                    Button { model.newTab() } label: { Image(systemName: "plus") }
+                        .buttonStyle(.borderless)
+                        .help("New Tab")
+                        .accessibilityLabel("New Tab")
+                }
             }
 
             if model.tabs.isEmpty {
@@ -53,6 +73,8 @@ struct SidebarTabsView: View {
                                 model.select(tab: tab.id)
                             } onClose: {
                                 model.close(tab: tab.id)
+                            } onSplit: { action in
+                                model.split(action, in: tab.id)
                             }
                             .transition(.opacity)
                         }
@@ -172,6 +194,7 @@ private struct TabRow: View {
     let selection: Namespace.ID
     let onSelect: () -> Void
     let onClose: () -> Void
+    let onSplit: (SidebarSplit) -> Void
 
     @State private var hovering = false
 
@@ -221,6 +244,63 @@ private struct TabRow: View {
         .contentShape(Rectangle())
         .animation(SidebarMotion.hover, value: hovering)
         .onHover { hovering = $0 }
+        .contextMenu {
+            Menu("Split") {
+                SplitMenuItems(canSplit: tab.canSplit, isSplit: tab.isSplit, run: onSplit)
+            }
+        }
+    }
+}
+
+/// The split commands, shared by the Open Tabs header menu and each tab's context menu.
+private struct SplitMenuItems: View {
+    let canSplit: Bool
+    let isSplit: Bool
+    let run: (SidebarSplit) -> Void
+
+    var body: some View {
+        item(.right, enabled: canSplit)
+        item(.left, enabled: canSplit)
+        item(.down, enabled: canSplit)
+        item(.up, enabled: canSplit)
+        item(.threeColumns, enabled: canSplit)
+        item(.grid, enabled: canSplit)
+        Divider()
+        item(.equalize, enabled: canSplit && isSplit)
+        item(.zoom, enabled: canSplit && isSplit)
+    }
+
+    private func item(_ split: SidebarSplit, enabled: Bool) -> some View {
+        Button { run(split) } label: { Label(split.title, systemImage: split.symbol) }
+            .disabled(!enabled)
+    }
+}
+
+private extension SidebarSplit {
+    var title: String {
+        switch self {
+        case .right: "Split Right"
+        case .left: "Split Left"
+        case .down: "Split Down"
+        case .up: "Split Up"
+        case .threeColumns: "Three Columns"
+        case .grid: "2 × 2 Grid"
+        case .equalize: "Equalize Splits"
+        case .zoom: "Zoom Current Split"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .right: "rectangle.righthalf.inset.filled"
+        case .left: "rectangle.leadinghalf.inset.filled"
+        case .down: "rectangle.bottomhalf.inset.filled"
+        case .up: "rectangle.tophalf.inset.filled"
+        case .threeColumns: "rectangle.split.3x1"
+        case .grid: "rectangle.split.2x2"
+        case .equalize: "inset.filled.topleft.topright.bottomleft.bottomright.rectangle"
+        case .zoom: "arrow.up.left.and.arrow.down.right"
+        }
     }
 }
 
