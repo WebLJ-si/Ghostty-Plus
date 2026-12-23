@@ -140,6 +140,12 @@ final class SidebarModel: ObservableObject {
         Ghostty.moveFocus(to: view)
     }
 
+    /// Gives keyboard focus back to the terminal, for when a sidebar form closes.
+    func focusTerminal() {
+        guard let view = inputSurface else { return }
+        Ghostty.moveFocus(to: view)
+    }
+
     /// The focused surface, if its process is still running.
     private var inputSurface: Ghostty.SurfaceView? {
         guard let view = controller?.focusedSurface, !view.processExited else { return nil }

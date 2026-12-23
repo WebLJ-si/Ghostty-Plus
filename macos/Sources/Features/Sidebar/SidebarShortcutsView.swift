@@ -10,14 +10,11 @@ struct SidebarShortcutsView: View {
     @State private var expandedID: Shortcut.ID?
     @State private var showingNew = false
     @State private var editing: Shortcut?
+    @State private var pendingDelete: Shortcut?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text("Shortcuts")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                Spacer()
+            SidebarPanelHeader("Shortcuts") {
                 Button { showingNew = true } label: { Image(systemName: "plus") }
                     .buttonStyle(.borderless)
                     .help("New Shortcut")
@@ -26,13 +23,13 @@ struct SidebarShortcutsView: View {
                         ShortcutEditorView(existing: nil) { name, template in
                             store.add(name: name, template: template)
                             showingNew = false
+                            model.focusTerminal()
                         } onClose: {
                             showingNew = false
+                            model.focusTerminal()
                         }
                     }
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 4)
             .popover(item: $editing) { shortcut in
                 ShortcutEditorView(existing: shortcut) { name, template in
                     var updated = shortcut
@@ -40,8 +37,10 @@ struct SidebarShortcutsView: View {
                     updated.template = template
                     store.update(updated)
                     editing = nil
+                    model.focusTerminal()
                 } onClose: {
                     editing = nil
+                    model.focusTerminal()
                 }
             }
 
@@ -62,16 +61,25 @@ struct SidebarShortcutsView: View {
                                 isLast: index == store.shortcuts.count - 1,
                                 expandedID: $expandedID,
                                 reduceMotion: reduceMotion,
-                                model: model
-                            ) {
-                                editing = shortcut
-                            }
+                                model: model,
+                                onEdit: { editing = shortcut },
+                                onDelete: { pendingDelete = shortcut }
+                            )
                         }
                     }
                     .padding(.horizontal, 6)
                     .padding(.bottom, 8)
                 }
             }
+        }
+        .alert("Delete Shortcut?", isPresented: Binding(
+            get: { pendingDelete != nil },
+            set: { if !$0 { pendingDelete = nil } }
+        ), presenting: pendingDelete) { shortcut in
+            Button("Delete", role: .destructive) { store.remove(id: shortcut.id) }
+            Button("Cancel", role: .cancel) {}
+        } message: { shortcut in
+            Text("\"\(shortcut.name)\" will be removed. This cannot be undone.")
         }
     }
 }
@@ -85,8 +93,11 @@ private struct ShortcutRow: View {
     let reduceMotion: Bool
     let model: SidebarModel
     let onEdit: () -> Void
+    let onDelete: () -> Void
 
     @State private var hovering = false
+    /// Why the template was refused the last time it was clicked, shown under the row.
+    @State private var refusal: String?
 
     private var expanded: Bool { expandedID == shortcut.id }
     private var hasInputs: Bool { !ShortcutTemplate.inputs(in: shortcut.template).isEmpty }
@@ -128,12 +139,22 @@ private struct ShortcutRow: View {
                 Button("Move Down") { ShortcutStore.shared.move(id: shortcut.id, by: 1) }
                     .disabled(isLast)
                 Divider()
-                Button("Delete") { ShortcutStore.shared.remove(id: shortcut.id) }
+                Button("Delete", role: .destructive, action: onDelete)
+            }
+
+            if let refusal {
+                Text(refusal)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 8)
+                    .padding(.top, 2)
             }
 
             if expanded {
                 ShortcutForm(shortcut: shortcut, model: model) {
                     setExpanded(nil)
+                    model.focusTerminal()
                 }
                 .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
             }
@@ -141,6 +162,12 @@ private struct ShortcutRow: View {
     }
 
     private func activate() {
+        // A template can be refused after it was saved (for example by a newer rule). Say why, do not fail silently.
+        if let reason = ShortcutTemplate.unsafeReason(in: shortcut.template) {
+            refusal = reason
+            return
+        }
+        refusal = nil
         if hasInputs {
             setExpanded(expanded ? nil : shortcut.id)
         } else if let command = ShortcutTemplate.command(shortcut.template, values: [:]) {
@@ -162,6 +189,7 @@ private struct ShortcutForm: View {
     let onClose: () -> Void
 
     @State private var values: [String: String]
+    @FocusState private var focusedInput: String?
 
     init(shortcut: Shortcut, model: SidebarModel, onClose: @escaping () -> Void) {
         self.shortcut = shortcut
@@ -205,6 +233,12 @@ private struct ShortcutForm: View {
         .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.04)))
         .padding(.horizontal, 6)
         .padding(.bottom, 4)
+        // The first input takes the keyboard so the user can type at once.
+        .onAppear {
+            if let first = inputs.first?.name {
+                DispatchQueue.main.async { focusedInput = first }
+            }
+        }
     }
 
     @ViewBuilder
@@ -217,12 +251,14 @@ private struct ShortcutForm: View {
             case .text:
                 TextField(input.name, text: binding(input.name))
                     .textFieldStyle(.roundedBorder)
+                    .focused($focusedInput, equals: input.name)
                     .accessibilityLabel(input.name)
             case .file, .folder:
                 HStack(spacing: 4) {
                     TextField(input.kind == .file ? "Path to a file" : "Path to a folder",
                               text: binding(input.name))
                         .textFieldStyle(.roundedBorder)
+                        .focused($focusedInput, equals: input.name)
                         .accessibilityLabel(input.name)
                         .onDrop(of: [UTType.fileURL], isTargeted: nil) { providers, _ in
                             accept(providers, kind: input.kind, into: input.name)
@@ -282,6 +318,7 @@ private struct ShortcutEditorView: View {
 
     @State private var name: String
     @State private var template: String
+    @FocusState private var nameFocused: Bool
 
     init(existing: Shortcut?, onSave: @escaping (String, String) -> Void, onClose: @escaping () -> Void) {
         self.existing = existing
@@ -303,6 +340,7 @@ private struct ShortcutEditorView: View {
 
             TextField("Name", text: $name)
                 .textFieldStyle(.roundedBorder)
+                .focused($nameFocused)
                 .accessibilityLabel("Name")
                 .onSubmit(save)
 
@@ -359,6 +397,7 @@ private struct ShortcutEditorView: View {
         }
         .padding(14)
         .frame(width: 280)
+        .onAppear { DispatchQueue.main.async { nameFocused = true } }
     }
 
     private func save() {

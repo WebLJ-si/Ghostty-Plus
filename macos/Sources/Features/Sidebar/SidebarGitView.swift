@@ -14,6 +14,7 @@ struct SidebarGitView: View {
 
     @State private var creating = false
     @State private var newName = ""
+    @FocusState private var branchFocused: Bool
     @State private var createdPath: String?
     @State private var pendingRemove: RemovePlan?
     @State private var message: String?
@@ -47,6 +48,8 @@ struct SidebarGitView: View {
         }
         .onChange(of: controlActive) { active in windowIsKey = active == .key }
         .task(id: Trigger(pwd: model.pwd, count: refreshCount)) {
+            // An error belongs to the folder and action it came from, so a new folder or refresh clears it.
+            message = nil
             await reload(countAll: true)
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(5))
@@ -71,24 +74,7 @@ struct SidebarGitView: View {
     // MARK: - Header
 
     private var header: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "arrow.triangle.branch")
-                .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(snapshot?.name ?? "Git")
-                    .font(.callout.weight(.semibold))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                if let snapshot {
-                    Text(branchLine(snapshot))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .accessibilityLabel(branchAccessibility(snapshot))
-                }
-            }
-            Spacer(minLength: 0)
+        SidebarPanelHeader("Git") {
             Button {
                 refreshCount += 1
             } label: {
@@ -98,8 +84,28 @@ struct SidebarGitView: View {
             .help("Refresh Git Status")
             .accessibilityLabel("Refresh Git status")
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
+    }
+
+    /// The repository name and branch, shown at the top of the panel body.
+    @ViewBuilder
+    private func repoSummary(_ snapshot: GitRepo.Snapshot) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "arrow.triangle.branch")
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(snapshot.name)
+                    .font(.callout.weight(.semibold))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Text(branchLine(snapshot))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .accessibilityLabel(branchAccessibility(snapshot))
+            }
+        }
+        .padding(.horizontal, 6)
     }
 
     private func branchLine(_ s: GitRepo.Snapshot) -> String {
@@ -120,6 +126,9 @@ struct SidebarGitView: View {
 
     @ViewBuilder
     private var content: some View {
+        if let snapshot {
+            repoSummary(snapshot)
+        }
         if let busy {
             HStack(spacing: 6) {
                 ProgressView().controlSize(.small)
@@ -264,17 +273,21 @@ struct SidebarGitView: View {
                     TextField("Branch name", text: $newName)
                         .textFieldStyle(.roundedBorder)
                         .font(.caption)
+                        .focused($branchFocused)
                         .onSubmit { createWorktree(s) }
+                        .onExitCommand(perform: cancelCreate)
                         .accessibilityLabel("New branch name")
                     HStack(spacing: 6) {
                         Button("Create") { createWorktree(s) }
                             .disabled(!GitRepo.isSafeBranchName(newName) || busy != nil)
-                        Button("Cancel") { creating = false; newName = "" }
+                        Button("Cancel", action: cancelCreate)
+                            .keyboardShortcut(.cancelAction)
                     }
                     .controlSize(.small)
                 }
                 .padding(.horizontal, 6)
                 .transition(.opacity)
+                .onAppear { DispatchQueue.main.async { branchFocused = true } }
             } else {
                 Button {
                     withAnimation(reduceMotion ? nil : SidebarMotion.fade) { creating = true }
@@ -292,22 +305,9 @@ struct SidebarGitView: View {
     private func branchesSection(_ s: GitRepo.Snapshot) -> some View {
         CollapsibleSection(title: "Branches", trailing: "\(s.branches.count)", id: "branches", open: $open) {
             ForEach(s.branches) { branch in
-                GitRowButton(selected: branch.isCurrent, help: "Switch to \(branch.name)") {
+                BranchRow(branch: branch) {
                     model.run(command: "git switch " + Ghostty.Shell.quote(branch.name))
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: branch.isCurrent ? "checkmark" : "arrow.triangle.branch")
-                            .font(.caption)
-                            .foregroundStyle(branch.isCurrent ? Color.accentColor : Color.secondary)
-                            .frame(width: 12)
-                            .accessibilityHidden(true)
-                        Text(branch.name)
-                            .font(.callout)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    }
                 }
-                .accessibilityLabel(branch.isCurrent ? "\(branch.name), current branch" : branch.name)
             }
         }
     }
@@ -331,10 +331,17 @@ struct SidebarGitView: View {
     private func letterColor(_ letter: String) -> Color {
         switch letter {
         case "?": return .secondary
-        case "A": return .green
+        // Green and orange come from the pin palette, whose light-mode variants keep 3:1 contrast.
+        case "A": return PinColor.green.tint
         case "D", "U": return .red
-        default: return .orange
+        default: return PinColor.orange.tint
         }
+    }
+
+    private func cancelCreate() {
+        creating = false
+        newName = ""
+        model.focusTerminal()
     }
 
     private func presence<T>(_ value: Binding<T?>) -> Binding<Bool> {
@@ -379,6 +386,7 @@ struct SidebarGitView: View {
             creating = false
             createdPath = path
             refreshCount += 1
+            model.focusTerminal()
         }
     }
 
@@ -463,6 +471,47 @@ private struct CollapsibleSection<Content: View>: View {
                 .transition(reduceMotion ? .identity : .opacity)
             }
         }
+    }
+}
+
+/// A branch. A single click only highlights it: double-click, the context menu or VoiceOver's
+/// default action switches to it. The current branch does nothing.
+private struct BranchRow: View {
+    let branch: GitRepo.Branch
+    let onSwitch: () -> Void
+
+    @State private var hovering = false
+
+    private func switchIfNeeded() {
+        if !branch.isCurrent { onSwitch() }
+    }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: branch.isCurrent ? "checkmark" : "arrow.triangle.branch")
+                .font(.caption)
+                .foregroundStyle(branch.isCurrent ? Color.accentColor : Color.secondary)
+                .frame(width: 12)
+                .accessibilityHidden(true)
+            Text(branch.name)
+                .font(.callout)
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .modifier(SidebarRowStyle(selected: branch.isCurrent, hovering: hovering))
+        .onHover { hovering = $0 }
+        .onTapGesture(count: 2, perform: switchIfNeeded)
+        .help(branch.isCurrent ? branch.name : "Double-click or right-click to switch to \(branch.name)")
+        .contextMenu {
+            Button("Switch to Branch", action: switchIfNeeded)
+                .disabled(branch.isCurrent)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(branch.isCurrent ? "\(branch.name), current branch" : branch.name)
+        .accessibilityHint(branch.isCurrent ? "" : "Switches to this branch")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction(.default, switchIfNeeded)
     }
 }
 

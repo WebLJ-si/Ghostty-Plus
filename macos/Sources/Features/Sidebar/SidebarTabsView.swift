@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// "Tabs" panel: open tabs on top; one list of pinned commands and folders at the bottom.
 struct SidebarTabsView: View {
@@ -7,8 +8,8 @@ struct SidebarTabsView: View {
     @ObservedObject var store: SidebarStore
 
     @State private var showingNewPin = false
-    @State private var editingPin: Pin?
     @State private var folderDropTargeted = false
+    @State private var endTargeted = false
     @Namespace private var selection
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -25,11 +26,8 @@ struct SidebarTabsView: View {
 
             Divider()
 
-            ScrollView {
-                pinnedSection
-                    .padding(.vertical, 8)
-            }
-            .frame(maxHeight: 260)
+            pinnedSection
+                .padding(.vertical, 8)
         }
         .frame(width: 240)
     }
@@ -38,7 +36,7 @@ struct SidebarTabsView: View {
 
     private var tabsSection: some View {
         VStack(alignment: .leading, spacing: 0) {
-            sectionHeader("Open Tabs") {
+            SidebarPanelHeader("Open Tabs") {
                 Button { model.newTab() } label: { Image(systemName: "plus") }
                     .buttonStyle(.borderless)
                     .help("New Tab")
@@ -71,7 +69,8 @@ struct SidebarTabsView: View {
 
     private var pinnedSection: some View {
         VStack(alignment: .leading, spacing: 0) {
-            sectionHeader("Pinned") {
+            // Outside the scroll view, so the header and its + stay visible when the list is long.
+            SidebarPanelHeader("Pinned") {
                 Menu {
                     Button("New Command Pin…") { showingNewPin = true }
                     Button("Pin Current Folder") {
@@ -91,42 +90,19 @@ struct SidebarTabsView: View {
                     PinEditorView(existing: nil, kind: .command, defaultColor: store.nextColor) { pin in
                         store.addCommand(name: pin.name, command: pin.value, color: pin.color)
                         showingNewPin = false
+                        model.focusTerminal()
                     } onClose: {
                         showingNewPin = false
+                        model.focusTerminal()
                     }
-                }
-            }
-            .popover(item: $editingPin) { pin in
-                PinEditorView(existing: pin, kind: pin.kind, defaultColor: pin.color) { updated in
-                    store.updatePin(updated)
-                    editingPin = nil
-                } onClose: {
-                    editingPin = nil
                 }
             }
 
-            if store.pins.isEmpty {
-                emptyText("No pins yet. Use + to add a command or folder, or drop folders here.")
-            } else {
-                VStack(alignment: .leading, spacing: 2) {
-                    ForEach(store.pins) { pin in
-                        PinRow(pin: pin, store: store, model: model) {
-                            editingPin = pin
-                        }
-                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96)))
-                    }
-                    // Dropping a pin here moves it to the end of the list.
-                    Color.clear
-                        .frame(height: 10)
-                        .dropDestination(for: String.self) { items, _ in
-                            guard let id = store.pinID(fromDrop: items) else { return false }
-                            store.move(id: id, to: store.pins.count)
-                            return true
-                        }
-                }
-                .padding(.horizontal, 6)
-                .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.85), value: store.pins)
+            ScrollView {
+                pinsList
+                    .padding(.vertical, 8)
             }
+            .frame(maxHeight: 260)
         }
         .dropDestination(for: URL.self) { urls, _ in
             store.pinDroppedFolders(urls)
@@ -136,6 +112,34 @@ struct SidebarTabsView: View {
                 .strokeBorder(Color.accentColor, lineWidth: 2)
                 .opacity(folderDropTargeted ? 1 : 0)
         )
+    }
+
+    @ViewBuilder
+    private var pinsList: some View {
+        if store.pins.isEmpty {
+            emptyText("No pins yet. Use + to add a command or folder, or drop folders here.")
+        } else {
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(store.pins) { pin in
+                    PinRow(pin: pin, store: store, model: model)
+                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96)))
+                }
+                // Dropping a pin here moves it to the end of the list. The insertion line shows where.
+                ZStack(alignment: .top) {
+                    Color.clear
+                    if endTargeted {
+                        Capsule().fill(Color.accentColor).frame(height: 2)
+                    }
+                }
+                .frame(height: 24)
+                .contentShape(Rectangle())
+                .onDrop(of: [UTType.plainText], isTargeted: $endTargeted) { providers in
+                    store.acceptPinDrop(providers)
+                }
+            }
+            .padding(.horizontal, 6)
+            .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.85), value: store.pins)
+        }
     }
 
     private func chooseFolder() {
@@ -149,21 +153,6 @@ struct SidebarTabsView: View {
     }
 
     // MARK: - Helpers
-
-    private func sectionHeader<Trailing: View>(
-        _ title: String,
-        @ViewBuilder trailing: () -> Trailing
-    ) -> some View {
-        HStack {
-            Text(title)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.secondary)
-            Spacer()
-            trailing()
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 4)
-    }
 
     private func emptyText(_ text: String) -> some View {
         Text(text)
