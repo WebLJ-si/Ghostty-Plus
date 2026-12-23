@@ -72,28 +72,71 @@ enum GitRepo {
     static let worktreeLimit = 20
     static let branchLimit = 100
     static let outputLimit = 4_000_000
-    static let timeout: TimeInterval = 5
+    static let readTimeout: TimeInterval = 5
+    /// Worktree add and remove write a whole checkout. Killing git mid-checkout leaves it corrupt.
+    static let writeTimeout: TimeInterval = 300
 
     private static let configArgs = [
         "-c", "core.fsmonitor=false",
         "-c", "core.hooksPath=/dev/null",
         "-c", "core.quotepath=false",
+        "-c", "core.sshCommand=false",
+        "-c", "protocol.allow=never",
         "--no-optional-locks",
     ]
+
+    /// `-c` overrides that disable every filter driver the repository defines itself, in its local
+    /// config or, when `extensions.worktreeConfig` is on, its worktree config. Clean, smudge and
+    /// process commands from a hostile `.git/config` would otherwise run during status and checkout.
+    /// Global and system drivers are left alone, so a global git-lfs keeps working.
+    /// Nil when the config cannot be read: the caller must then not run git at all.
+    static func filterOverrides(in directory: String) -> [String]? {
+        var scopes = ["--local"]
+        let ext = run(["config", "--local", "--includes", "--bool", "extensions.worktreeConfig"], in: directory)
+        switch ext.status {
+        case 0: if ext.text?.trimmingCharacters(in: .newlines) == "true" { scopes.append("--worktree") }
+        case 1: break
+        default: return nil
+        }
+
+        var names = Set<String>()
+        for scope in scopes {
+            let out = run(["config", scope, "--includes", "--name-only", "--get-regexp", "^filter\\."],
+                          in: directory)
+            // Exit 1 means no filter keys in this scope; anything else means the config is unreadable.
+            if out.status == 1 { continue }
+            guard out.status == 0, let text = out.text else { return nil }
+            for line in text.split(separator: "\n") {
+                // "filter.<name>.<variable>", where <name> may itself contain dots.
+                let key = line.dropFirst("filter.".count)
+                if let dot = key.lastIndex(of: ".") { names.insert(String(key[..<dot])) }
+            }
+        }
+
+        return names.sorted().flatMap { name in
+            ["clean", "smudge", "process"].flatMap { ["-c", "filter.\(name).\($0)="] }
+                + ["-c", "filter.\(name).required=false"]
+        }
+    }
 
     // MARK: - Reading
 
     /// Snapshot of the repository containing `path`, or nil when it is not inside a work tree.
     /// Blocks for up to a few timeouts, so call it off the main thread.
-    static func snapshot(at path: String) -> Snapshot? {
-        guard let top = run(["rev-parse", "--show-toplevel"], in: path).text else { return nil }
+    /// `countAllWorktrees: false` (the timer) reads only this worktree and keeps the other change
+    /// counts from `previous`. Reading every worktree is slow, so it happens on appear and on demand.
+    static func snapshot(at path: String, countAllWorktrees: Bool = true, previous: [Worktree] = []) -> Snapshot? {
+        guard let overrides = filterOverrides(in: path),
+              let top = run(["rev-parse", "--show-toplevel"], in: path).text
+        else { return nil }
         let root = top.trimmingCharacters(in: .newlines)
         guard !root.isEmpty,
-              let statusOut = run(["status", "--porcelain=v2", "-z", "--branch"], in: root).data
+              let statusOut = run(statusArgs, in: root, overrides: overrides).data
         else { return nil }
 
         let status = parseStatus(statusOut, root: root)
-        let worktrees = listWorktrees(root: root, currentChanges: status.total)
+        let worktrees = listWorktrees(root: root, overrides: overrides, currentChanges: status.total,
+                                      countAll: countAllWorktrees, previous: previous)
         let branches = listBranches(root: root)
 
         return Snapshot(
@@ -177,16 +220,24 @@ enum GitRepo {
         return result
     }
 
-    private static func listWorktrees(root: String, currentChanges: Int) -> [Worktree] {
-        guard let data = run(["worktree", "list", "--porcelain", "-z"], in: root).data else { return [] }
+    private static let statusArgs = ["status", "--porcelain=v2", "-z", "--branch", "--ignore-submodules=all"]
+
+    private static func listWorktrees(root: String, overrides: [String], currentChanges: Int,
+                                      countAll: Bool, previous: [Worktree]) -> [Worktree] {
+        guard let data = run(["worktree", "list", "--porcelain", "-z"], in: root, overrides: overrides).data
+        else { return [] }
         let current = canonical(root)
         return parseWorktrees(data).prefix(worktreeLimit).enumerated().map { index, entry in
             let isCurrent = canonical(entry.path) == current
             // The current worktree already has its status, so only the others are read again.
             var changes = currentChanges
-            if !isCurrent {
-                changes = run(["status", "--porcelain=v2", "-z"], in: entry.path).data
-                    .map { parseStatus($0, root: entry.path).total } ?? 0
+            if !isCurrent && !countAll {
+                changes = previous.first { $0.path == entry.path }?.changes ?? 0
+            } else if !isCurrent {
+                changes = filterOverrides(in: entry.path).flatMap { own in
+                    run(statusArgs, in: entry.path, overrides: own).data
+                        .map { parseStatus($0, root: entry.path).total }
+                } ?? 0
             }
             return Worktree(path: entry.path, branch: entry.branch, changes: changes,
                             isMain: index == 0, isCurrent: isCurrent)
@@ -200,10 +251,14 @@ enum GitRepo {
         else { return [] }
         return String(decoding: data, as: UTF8.self).split(separator: "\n").compactMap { line in
             let parts = line.split(separator: "\0", maxSplits: 1, omittingEmptySubsequences: false)
-            guard parts.count == 2 else { return nil }
+            guard parts.count == 2, isSwitchable(String(parts[1])) else { return nil }
             return Branch(name: String(parts[1]), isCurrent: parts[0] == "*")
         }
     }
+
+    /// `git switch NAME` has no reliable `--`, so a name that starts with a dash would be read as an
+    /// option. Such branches are hidden from the list.
+    static func isSwitchable(_ name: String) -> Bool { !name.hasPrefix("-") }
 
     // MARK: - Writing (only on explicit user action)
 
@@ -224,14 +279,46 @@ enum GitRepo {
         } catch {
             throw Failure(message: error.localizedDescription)
         }
-        let result = run(["worktree", "add", "-b", name, path], in: root)
+        guard let overrides = filterOverrides(in: root) else {
+            throw Failure(message: "Could not read this repository's git config.")
+        }
+        let result = run(["worktree", "add", "-b", name, path], in: root, overrides: overrides,
+                         timeout: writeTimeout)
         guard result.status == 0 else { throw Failure(message: result.errorText) }
         return path
     }
 
+    /// Ignored and untracked entries in a worktree. `git worktree remove` deletes them without asking,
+    /// so the UI names them before the user confirms. Every file is listed, not just directories.
+    static func removalLeftovers(path: String) throws -> [String] {
+        guard let overrides = filterOverrides(in: path) else {
+            throw Failure(message: "Could not read this worktree's git config.")
+        }
+        let result = run(["status", "--porcelain", "--ignored", "-z", "--ignore-submodules=all"], in: path,
+                         overrides: overrides + ["-c", "status.showUntrackedFiles=all"])
+        guard result.status == 0, let data = result.data else { throw Failure(message: result.errorText) }
+        var names: [String] = []
+        let tokens = String(decoding: data, as: UTF8.self).split(separator: "\0")
+        var i = 0
+        while i < tokens.count {
+            let entry = tokens[i]
+            i += 1
+            // "XY path" entries: "??" is untracked, "!!" is ignored. A rename or copy is followed by its source path.
+            if entry.hasPrefix("!! ") || entry.hasPrefix("?? ") {
+                names.append(String(entry.dropFirst(3)))
+            } else if entry.first == "R" || entry.first == "C" {
+                i += 1
+            }
+        }
+        return names
+    }
+
     /// Removes a linked worktree. Git refuses dirty or locked worktrees, and so do we: no --force.
     static func worktreeRemove(path: String, root: String) throws {
-        let result = run(["worktree", "remove", path], in: root)
+        guard let overrides = filterOverrides(in: root) else {
+            throw Failure(message: "Could not read this repository's git config.")
+        }
+        let result = run(["worktree", "remove", path], in: root, overrides: overrides, timeout: writeTimeout)
         guard result.status == 0 else { throw Failure(message: result.errorText) }
     }
 
@@ -243,6 +330,16 @@ enum GitRepo {
     }
 
     // MARK: - Running git
+
+    /// Git runs on its own queue, so waiting on a process never ties up Swift's cooperative pool.
+    private static let queue = DispatchQueue(label: "Ghostty.GitRepo", qos: .utility, attributes: .concurrent)
+
+    /// Runs blocking git work on the git queue and resumes the caller with its result.
+    static func perform<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
+        await withCheckedContinuation { continuation in
+            queue.async { continuation.resume(returning: work()) }
+        }
+    }
 
     struct Output {
         let status: Int32
@@ -257,15 +354,17 @@ enum GitRepo {
     }
 
     /// Runs git in `directory`. `data` is nil if git could not start, timed out or failed.
-    static func run(_ args: [String], in directory: String) -> Output {
+    static func run(_ args: [String], in directory: String, overrides: [String] = [],
+                    timeout: TimeInterval = readTimeout) -> Output {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
-        process.arguments = configArgs + args
+        process.arguments = configArgs + overrides + args
         process.currentDirectoryURL = URL(fileURLWithPath: directory, isDirectory: true)
         // Drop every GIT_* variable (GIT_DIR, GIT_CONFIG_*, GIT_EXTERNAL_DIFF...) so the user's
         // environment cannot point git at another repository or add commands.
         var env = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("GIT_") }
         env["GIT_OPTIONAL_LOCKS"] = "0"
+        env["GIT_NO_LAZY_FETCH"] = "1"
         env["GIT_TERMINAL_PROMPT"] = "0"
         process.environment = env
         process.standardInput = FileHandle.nullDevice

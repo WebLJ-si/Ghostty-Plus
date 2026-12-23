@@ -15,13 +15,19 @@ struct SidebarGitView: View {
     @State private var creating = false
     @State private var newName = ""
     @State private var createdPath: String?
-    @State private var pendingRemove: GitRepo.Worktree?
+    @State private var pendingRemove: RemovePlan?
     @State private var message: String?
+    /// What a worktree add, remove or removal check is doing right now. Shown with a spinner.
+    @State private var busy: String?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.controlActiveState) private var controlActive
+    /// Only the key window polls. Every tab has its own sidebar, and the others stay still.
+    @State private var windowIsKey = true
 
-    /// Reloads on appear, on a pwd change and on the refresh button. The loop is cancelled when
-    /// the panel goes away, so a hidden panel does no work.
+    /// Reloads on appear, on a pwd change and on the refresh button, reading every worktree.
+    /// The 5 second timer reads only the current worktree, and only while the window is key.
+    /// The loop is cancelled when the panel goes away, so a hidden panel does no work.
     private struct Trigger: Hashable {
         let pwd: String?
         let count: Int
@@ -39,17 +45,20 @@ struct SidebarGitView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
+        .onChange(of: controlActive) { active in windowIsKey = active == .key }
         .task(id: Trigger(pwd: model.pwd, count: refreshCount)) {
+            await reload(countAll: true)
             while !Task.isCancelled {
-                await reload()
                 try? await Task.sleep(for: .seconds(5))
+                guard windowIsKey, !Task.isCancelled else { continue }
+                await reload(countAll: false)
             }
         }
-        .alert("Remove Worktree?", isPresented: presence($pendingRemove), presenting: pendingRemove) { wt in
-            Button("Remove", role: .destructive) { remove(wt) }
+        .alert("Remove Worktree?", isPresented: presence($pendingRemove), presenting: pendingRemove) { plan in
+            Button("Remove", role: .destructive) { remove(plan.worktree) }
             Button("Cancel", role: .cancel) {}
-        } message: { wt in
-            Text("\(wt.path) will be deleted. Git refuses if it has uncommitted changes.")
+        } message: { plan in
+            Text(removeMessage(plan))
         }
         .alert("Worktree Created", isPresented: presence($createdPath), presenting: createdPath) { path in
             Button("Open in New Tab") { model.newTab(folder: path) }
@@ -111,6 +120,16 @@ struct SidebarGitView: View {
 
     @ViewBuilder
     private var content: some View {
+        if let busy {
+            HStack(spacing: 6) {
+                ProgressView().controlSize(.small)
+                Text(busy)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 6)
+            .accessibilityElement(children: .combine)
+        }
         if let snapshot {
             changesSection(snapshot)
             worktreesSection(snapshot)
@@ -236,7 +255,7 @@ struct SidebarGitView: View {
                     }
                     if !wt.isMain && !wt.isCurrent {
                         Divider()
-                        Button("Remove Worktree…", role: .destructive) { pendingRemove = wt }
+                        Button("Remove Worktree…", role: .destructive) { prepareRemove(wt) }
                     }
                 }
             }
@@ -249,7 +268,7 @@ struct SidebarGitView: View {
                         .accessibilityLabel("New branch name")
                     HStack(spacing: 6) {
                         Button("Create") { createWorktree(s) }
-                            .disabled(!GitRepo.isSafeBranchName(newName))
+                            .disabled(!GitRepo.isSafeBranchName(newName) || busy != nil)
                         Button("Cancel") { creating = false; newName = "" }
                     }
                     .controlSize(.small)
@@ -297,7 +316,8 @@ struct SidebarGitView: View {
 
     private func worktreeDetail(_ wt: GitRepo.Worktree) -> String {
         var parts = [wt.branch ?? "detached"]
-        if wt.isMain { parts.append("main") }
+        // The main worktree is marked only when its folder name says something the branch does not.
+        if wt.isMain && wt.branch != wt.name { parts.append("primary") }
         parts.append(wt.changes == 1 ? "1 change" : "\(wt.changes) changes")
         return parts.joined(separator: " · ")
     }
@@ -322,25 +342,26 @@ struct SidebarGitView: View {
     }
 
     /// Runs a blocking git call off the main thread, then hands the result back on it.
-    private func background<T: Sendable>(_ work: @escaping @Sendable () throws -> T,
+    private func background<T: Sendable>(_ label: String, _ work: @escaping @Sendable () throws -> T,
                                          done: @escaping @MainActor (T) -> Void) {
+        busy = label
         Task { @MainActor in
-            do {
-                let value = try await Task.detached(priority: .utility) { try work() }.value
-                done(value)
-            } catch {
-                message = error.localizedDescription
+            defer { busy = nil }
+            switch await GitRepo.perform({ Result { try work() } }) {
+            case .success(let value): done(value)
+            case .failure(let error): message = error.localizedDescription
             }
         }
     }
 
-    private func reload() async {
+    private func reload(countAll: Bool) async {
         guard let pwd = model.pwd else {
             snapshot = nil
             loaded = true
             return
         }
-        let result = await Task.detached(priority: .utility) { GitRepo.snapshot(at: pwd) }.value
+        let previous = snapshot?.worktrees ?? []
+        let result = await GitRepo.perform { GitRepo.snapshot(at: pwd, countAllWorktrees: countAll, previous: previous) }
         // Drop the result if the folder changed while git was running, or the panel went away.
         guard !Task.isCancelled, model.pwd == pwd else { return }
         if snapshot != result { snapshot = result }
@@ -353,7 +374,7 @@ struct SidebarGitView: View {
         let name = newName
         let root = s.root
         message = nil
-        background({ try GitRepo.worktreeAdd(name: name, root: root, mainPath: main) }) { path in
+        background("Creating worktree \(name)…", { try GitRepo.worktreeAdd(name: name, root: root, mainPath: main) }) { path in
             newName = ""
             creating = false
             createdPath = path
@@ -361,13 +382,38 @@ struct SidebarGitView: View {
         }
     }
 
+    /// Lists what the removal would delete first, so the alert can name it.
+    private func prepareRemove(_ wt: GitRepo.Worktree) {
+        message = nil
+        background("Checking \(wt.name)…", { try GitRepo.removalLeftovers(path: wt.path) }) { leftovers in
+            pendingRemove = RemovePlan(worktree: wt, leftovers: leftovers)
+        }
+    }
+
     private func remove(_ wt: GitRepo.Worktree) {
         guard let root = snapshot?.root else { return }
         message = nil
-        background({ try GitRepo.worktreeRemove(path: wt.path, root: root) }) { _ in
+        background("Removing \(wt.name)…", { try GitRepo.worktreeRemove(path: wt.path, root: root) }) { _ in
             refreshCount += 1
         }
     }
+
+    private func removeMessage(_ plan: RemovePlan) -> String {
+        var text = "\(plan.worktree.path) will be deleted. Git refuses if it has uncommitted changes."
+        let count = plan.leftovers.count
+        guard count > 0 else { return text }
+        let shown = plan.leftovers.prefix(5).joined(separator: ", ")
+        let more = count > 5 ? " and \(count - 5) more" : ""
+        text += "\n\nIt also deletes \(count) ignored or untracked \(count == 1 ? "file" : "files"): \(shown)\(more)."
+        return text
+    }
+}
+
+/// A worktree about to be removed, with the ignored and untracked entries its removal deletes.
+private struct RemovePlan: Identifiable {
+    let worktree: GitRepo.Worktree
+    let leftovers: [String]
+    var id: String { worktree.path }
 }
 
 /// Disclosure section with a chevron header. The body is removed when collapsed.
