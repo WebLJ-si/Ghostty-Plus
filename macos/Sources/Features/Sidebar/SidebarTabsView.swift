@@ -9,6 +9,7 @@ struct SidebarTabsView: View {
     @State private var showingNewPin = false
     @State private var editingPin: Pin?
     @State private var folderDropTargeted = false
+    @Namespace private var selection
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// The current folder can be pinned only when it is known and not pinned yet.
@@ -50,15 +51,17 @@ struct SidebarTabsView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 2) {
                         ForEach(model.tabs) { tab in
-                            TabRow(tab: tab, selected: tab.isSelected) {
+                            TabRow(tab: tab, selected: tab.isSelected, selection: selection) {
                                 model.select(tab: tab.id)
                             } onClose: {
                                 model.close(tab: tab.id)
                             }
+                            .transition(.opacity)
                         }
                     }
                     .padding(.horizontal, 6)
                     .padding(.bottom, 8)
+                    .animation(reduceMotion ? SidebarMotion.fade : SidebarMotion.select, value: model.tabs)
                 }
             }
         }
@@ -176,6 +179,8 @@ struct SidebarTabsView: View {
 private struct TabRow: View {
     let tab: SidebarTab
     let selected: Bool
+    /// Shared with the other rows so the selected highlight slides from one row to the next.
+    let selection: Namespace.ID
     let onSelect: () -> Void
     let onClose: () -> Void
 
@@ -213,7 +218,19 @@ private struct TabRow: View {
             .help("Close Tab")
             .accessibilityLabel("Close Tab")
         }
-        .modifier(SidebarRowStyle(selected: selected, hovering: hovering))
+        .padding(.horizontal, 6)
+        .padding(.vertical, 4)
+        .background {
+            if selected {
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(Color.accentColor.opacity(0.2))
+                    .matchedGeometryEffect(id: "selection", in: selection)
+            } else if hovering {
+                RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.08))
+            }
+        }
+        .contentShape(Rectangle())
+        .animation(SidebarMotion.hover, value: hovering)
         .onHover { hovering = $0 }
     }
 }
