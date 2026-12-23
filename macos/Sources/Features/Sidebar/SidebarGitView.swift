@@ -316,7 +316,8 @@ struct SidebarGitView: View {
 
     private func worktreeDetail(_ wt: GitRepo.Worktree) -> String {
         var parts = [wt.branch ?? "detached"]
-        if wt.isMain { parts.append("main") }
+        // The main worktree is marked only when its folder name says something the branch does not.
+        if wt.isMain && wt.branch != wt.name { parts.append("primary") }
         parts.append(wt.changes == 1 ? "1 change" : "\(wt.changes) changes")
         return parts.joined(separator: " · ")
     }
