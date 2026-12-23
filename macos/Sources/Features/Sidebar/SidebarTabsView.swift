@@ -235,6 +235,8 @@ private struct TabRow: View {
                 }
                 .buttonStyle(.borderless)
                 .opacity(hovering ? 1 : 0)
+                // Hidden buttons must not take clicks; VoiceOver still reaches them.
+                .allowsHitTesting(hovering)
                 .help("Close Tab")
                 .accessibilityLabel("Close Tab")
             }
