@@ -110,6 +110,7 @@ struct PinEditorView: View {
     @State private var name: String
     @State private var value: String
     @State private var color: PinColor
+    @FocusState private var nameFocused: Bool
 
     init(existing: Pin?, kind: PinKind, defaultColor: PinColor,
          onSave: @escaping (Pin) -> Void, onClose: @escaping () -> Void) {
@@ -135,6 +136,7 @@ struct PinEditorView: View {
 
             TextField("Name", text: $name)
                 .textFieldStyle(.roundedBorder)
+                .focused($nameFocused)
                 .accessibilityLabel("Name")
                 .onSubmit(save)
 
@@ -169,6 +171,8 @@ struct PinEditorView: View {
         }
         .padding(14)
         .frame(width: 300)
+        // Typing must go to the form, not the terminal the popover opened over.
+        .onAppear { DispatchQueue.main.async { nameFocused = true } }
     }
 
     private func save() {

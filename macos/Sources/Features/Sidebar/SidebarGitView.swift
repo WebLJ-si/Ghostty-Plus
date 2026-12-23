@@ -14,6 +14,7 @@ struct SidebarGitView: View {
 
     @State private var creating = false
     @State private var newName = ""
+    @FocusState private var branchFocused: Bool
     @State private var createdPath: String?
     @State private var pendingRemove: RemovePlan?
     @State private var message: String?
@@ -264,6 +265,7 @@ struct SidebarGitView: View {
                     TextField("Branch name", text: $newName)
                         .textFieldStyle(.roundedBorder)
                         .font(.caption)
+                        .focused($branchFocused)
                         .onSubmit { createWorktree(s) }
                         .accessibilityLabel("New branch name")
                     HStack(spacing: 6) {
@@ -275,6 +277,7 @@ struct SidebarGitView: View {
                 }
                 .padding(.horizontal, 6)
                 .transition(.opacity)
+                .onAppear { DispatchQueue.main.async { branchFocused = true } }
             } else {
                 Button {
                     withAnimation(reduceMotion ? nil : SidebarMotion.fade) { creating = true }

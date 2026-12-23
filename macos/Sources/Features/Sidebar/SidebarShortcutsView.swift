@@ -162,6 +162,7 @@ private struct ShortcutForm: View {
     let onClose: () -> Void
 
     @State private var values: [String: String]
+    @FocusState private var focusedInput: String?
 
     init(shortcut: Shortcut, model: SidebarModel, onClose: @escaping () -> Void) {
         self.shortcut = shortcut
@@ -205,6 +206,12 @@ private struct ShortcutForm: View {
         .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.04)))
         .padding(.horizontal, 6)
         .padding(.bottom, 4)
+        // The first input takes the keyboard so the user can type at once.
+        .onAppear {
+            if let first = inputs.first?.name {
+                DispatchQueue.main.async { focusedInput = first }
+            }
+        }
     }
 
     @ViewBuilder
@@ -217,12 +224,14 @@ private struct ShortcutForm: View {
             case .text:
                 TextField(input.name, text: binding(input.name))
                     .textFieldStyle(.roundedBorder)
+                    .focused($focusedInput, equals: input.name)
                     .accessibilityLabel(input.name)
             case .file, .folder:
                 HStack(spacing: 4) {
                     TextField(input.kind == .file ? "Path to a file" : "Path to a folder",
                               text: binding(input.name))
                         .textFieldStyle(.roundedBorder)
+                        .focused($focusedInput, equals: input.name)
                         .accessibilityLabel(input.name)
                         .onDrop(of: [UTType.fileURL], isTargeted: nil) { providers, _ in
                             accept(providers, kind: input.kind, into: input.name)
@@ -282,6 +291,7 @@ private struct ShortcutEditorView: View {
 
     @State private var name: String
     @State private var template: String
+    @FocusState private var nameFocused: Bool
 
     init(existing: Shortcut?, onSave: @escaping (String, String) -> Void, onClose: @escaping () -> Void) {
         self.existing = existing
@@ -303,6 +313,7 @@ private struct ShortcutEditorView: View {
 
             TextField("Name", text: $name)
                 .textFieldStyle(.roundedBorder)
+                .focused($nameFocused)
                 .accessibilityLabel("Name")
                 .onSubmit(save)
 
@@ -359,6 +370,7 @@ private struct ShortcutEditorView: View {
         }
         .padding(14)
         .frame(width: 280)
+        .onAppear { DispatchQueue.main.async { nameFocused = true } }
     }
 
     private func save() {
