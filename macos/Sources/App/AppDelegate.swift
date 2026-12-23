@@ -261,8 +261,9 @@ class AppDelegate: NSObject,
         // Initial config loading
         ghosttyConfigDidChange(config: ghostty.config)
 
-        // Start our update checker.
-        updateController.startUpdater()
+        // Upstream Sparkle updates are disabled in this fork: the updater is
+        // never started and the "Check for Updates" item stays hidden.
+        menuCheckForUpdates?.isHidden = true
 
         #if DEBUG
         // PillDebugMenu.install(pillCenter: pillCenter, updateViewModel: updateViewModel)
@@ -1265,7 +1266,6 @@ extension AppDelegate {
 
         menuShortcutManager.reset()
 
-        syncMenuShortcut(config, action: "check_for_updates", menuItem: self.menuCheckForUpdates)
         syncMenuShortcut(config, action: "open_config", menuItem: self.menuOpenConfig)
         syncMenuShortcut(config, action: "reload_config", menuItem: self.menuReloadConfig)
         syncMenuShortcut(config, action: "quit", menuItem: self.menuQuit)
