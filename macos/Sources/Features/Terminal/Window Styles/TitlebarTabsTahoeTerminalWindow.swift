@@ -236,11 +236,16 @@ class TitlebarTabsTahoeTerminalWindow: TransparentTitlebarTerminalWindow, NSTool
                 self.setupTabBar()
             }
         }
+
+        // AppKit can rebuild the clip view, so re-apply the sidebar's hidden state.
+        clipView.isHidden = SidebarStore.shared.isVisible
     }
 
     // The title is hidden while the tab bar occupies the titlebar; show it again when we hide the bar.
+    // The clip view is hidden too: `accessory.isHidden` alone leaves the bar drawn in the titlebar.
     override func tabBarVisibilityDidChange(_ shown: Bool) {
         super.tabBarVisibilityDidChange(shown)
+        tabBarAccessory?.view.superview?.isHidden = !shown
         DispatchQueue.main.async { self.viewModel.hasTabBar = shown }
     }
 

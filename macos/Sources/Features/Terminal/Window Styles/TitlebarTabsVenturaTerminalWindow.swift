@@ -223,7 +223,8 @@ class TitlebarTabsVenturaTerminalWindow: TerminalWindow {
 		guard hasVeryDarkBackground else { return }
         guard let titlebarContainer else { return }
 
-		if let tabGroup = tabGroup, tabGroup.isTabBarVisible {
+		// A hidden bar (sidebar visible) must not get the selected-tab highlight.
+		if let tabGroup = tabGroup, tabGroup.isTabBarVisible, tabBarAccessory?.view.superview?.isHidden != true {
 			guard let activeTabBackgroundView = titlebarContainer.firstDescendant(withClassName: "NSTabButton")?.superview?.subviews.last?.firstDescendant(withID: "_backgroundView")
 			else { return }
 
@@ -251,6 +252,11 @@ class TitlebarTabsVenturaTerminalWindow: TerminalWindow {
     override func tabBarVisibilityDidChange(_ shown: Bool) {
         super.tabBarVisibilityDidChange(shown)
         tabBarAccessory?.view.superview?.isHidden = !shown
+
+        // With the bar hidden the title has to show again (pushTabsToTitlebar hides it).
+        if titlebarTabs, let toolbar = toolbar as? TerminalToolbar {
+            toolbar.titleIsHidden = shown
+        }
     }
 
     private var windowButtonsBackdrop: WindowButtonsBackdropView?
