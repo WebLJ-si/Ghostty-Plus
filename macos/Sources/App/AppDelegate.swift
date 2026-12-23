@@ -1086,6 +1086,12 @@ class AppDelegate: NSObject,
 
     @IBAction func toggleSidebar(_ sender: Any?) {
         SidebarStore.shared.isVisible.toggle()
+        // Showing or hiding the sidebar re-lays out the window and can take keyboard focus away
+        // from the terminal, so hand it back to the focused surface of the key window.
+        if let controller = NSApp.keyWindow?.windowController as? BaseTerminalController,
+           let surface = controller.focusedSurface {
+            Ghostty.moveFocus(to: surface)
+        }
     }
 
     @IBAction func toggleSecureInput(_ sender: Any) {
