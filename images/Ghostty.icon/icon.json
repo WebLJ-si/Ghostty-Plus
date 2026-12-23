@@ -1,5 +1,5 @@
 {
-  "color-space-for-untagged-svg-colors" : "srgb",
+  "color-space-for-untagged-svg-colors" : "display-p3",
   "fill" : {
     "solid" : "srgb:0.11800,0.12500,0.13700,1.00000"
   },
