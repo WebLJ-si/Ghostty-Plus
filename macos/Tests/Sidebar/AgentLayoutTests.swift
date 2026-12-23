@@ -14,8 +14,10 @@ struct AgentLayoutTests {
 
     @Test func columnsGrowWithWidth() {
         #expect(AgentLayout.columns(for: .detailed, width: 504) == 1)
-        #expect(AgentLayout.columns(for: .compact, width: 224) == 2)
+        #expect(AgentLayout.columns(for: .compact, width: 224) == 1)
+        #expect(AgentLayout.columns(for: .compact, width: 240) == 2)
         #expect(AgentLayout.columns(for: .compact, width: 504) == 4)
+        #expect(AgentLayout.columns(for: .compact, width: 0) == 1)
         #expect(AgentLayout.columns(for: .tiles, width: 0) == 1)
     }
 

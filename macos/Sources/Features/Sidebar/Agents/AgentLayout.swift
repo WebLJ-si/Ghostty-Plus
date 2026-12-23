@@ -24,7 +24,7 @@ enum AgentLayout {
     static func columns(for style: Style, width: CGFloat) -> Int {
         switch style {
         case .detailed: return 1
-        case .compact: return max(2, fit(width, minimum: compactMinWidth))
+        case .compact: return max(1, fit(width, minimum: compactMinWidth))
         case .tiles: return max(1, fit(width, minimum: tileMinSide))
         }
     }
