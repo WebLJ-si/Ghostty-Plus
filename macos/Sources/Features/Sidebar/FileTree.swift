@@ -109,20 +109,22 @@ final class FileExplorer: ObservableObject {
         load(path)
     }
 
+    /// Expanding always reloads; collapsing drops the folder's cached state.
     func toggle(_ path: String) {
-        if expanded.remove(path) == nil {
+        if expanded.remove(path) != nil {
+            states[path] = nil
+        } else {
             expanded.insert(path)
-            switch states[path] {
-            case nil, .unreadable?: load(path)
-            default: break
-            }
+            load(path)
         }
     }
 
-    /// Reloads the root and every open folder. Keeps what is open.
+    /// Reloads the root and every open folder. Keeps what is open and drops collapsed folders.
     func refresh() {
         generation += 1
-        for path in expanded.union([root]) { load(path) }
+        let open = expanded.union([root])
+        states = states.filter { open.contains($0.key) }
+        for path in open { load(path) }
     }
 
     private func appendChildren(of path: String, depth: Int, into out: inout [Row]) {
@@ -156,7 +158,8 @@ final class FileExplorer: ObservableObject {
     }
 
     private func finish(_ path: String, generation gen: Int, state: LoadState) {
-        guard gen == generation else { return }
+        // Drop results for a stale generation or a folder that was collapsed while loading.
+        guard gen == generation, path == root || expanded.contains(path) else { return }
         states[path] = state
     }
 }
