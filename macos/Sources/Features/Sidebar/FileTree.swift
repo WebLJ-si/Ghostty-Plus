@@ -80,6 +80,8 @@ final class FileExplorer: ObservableObject {
 
     /// Bumped on every re-root or refresh so late results from older loads are dropped.
     private var generation = 0
+    /// Last folder passed to `follow`, or nil if nothing was ever followed.
+    private var lastFollowed: String?
 
     init(root: String = NSHomeDirectory()) {
         self.root = root
@@ -93,10 +95,12 @@ final class FileExplorer: ObservableObject {
         return out
     }
 
-    /// Follows the terminal's folder. `nil` (no folder known) means home.
+    /// Follows the terminal's folder. Re-roots only when the value is new, so a manual
+    /// "Parent" browse is not undone. `nil` falls back to home only if nothing was followed yet.
     func follow(_ path: String?) {
-        let target = path ?? NSHomeDirectory()
-        guard target != root else { return }
+        guard let target = path ?? (lastFollowed == nil ? NSHomeDirectory() : nil),
+              target != lastFollowed else { return }
+        lastFollowed = target
         browse(target)
     }
 
@@ -109,20 +113,22 @@ final class FileExplorer: ObservableObject {
         load(path)
     }
 
+    /// Expanding always reloads; collapsing drops the folder's cached state.
     func toggle(_ path: String) {
-        if expanded.remove(path) == nil {
+        if expanded.remove(path) != nil {
+            states[path] = nil
+        } else {
             expanded.insert(path)
-            switch states[path] {
-            case nil, .unreadable?: load(path)
-            default: break
-            }
+            load(path)
         }
     }
 
-    /// Reloads the root and every open folder. Keeps what is open.
+    /// Reloads the root and every open folder. Keeps what is open and drops collapsed folders.
     func refresh() {
         generation += 1
-        for path in expanded.union([root]) { load(path) }
+        let open = expanded.union([root])
+        states = states.filter { open.contains($0.key) }
+        for path in open { load(path) }
     }
 
     private func appendChildren(of path: String, depth: Int, into out: inout [Row]) {
@@ -156,7 +162,8 @@ final class FileExplorer: ObservableObject {
     }
 
     private func finish(_ path: String, generation gen: Int, state: LoadState) {
-        guard gen == generation else { return }
+        // Drop results for a stale generation or a folder that was collapsed while loading.
+        guard gen == generation, path == root || expanded.contains(path) else { return }
         states[path] = state
     }
 }

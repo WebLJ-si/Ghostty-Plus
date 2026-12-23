@@ -213,8 +213,8 @@ private struct TabRow: View {
     @State private var hovering = false
 
     var body: some View {
-        HoverRow(selected: selected, action: onSelect) {
-            HStack(spacing: 6) {
+        HStack(spacing: 6) {
+            Button(action: onSelect) {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(tab.title)
                         .lineLimit(1)
@@ -227,32 +227,36 @@ private struct TabRow: View {
                             .truncationMode(.middle)
                     }
                 }
-                Spacer(minLength: 0)
-                Button(action: onClose) {
-                    Image(systemName: "xmark")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.borderless)
-                .opacity(hovering ? 1 : 0)
-                .help("Close Tab")
-                .accessibilityLabel("Close Tab")
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+
+            Button(action: onClose) {
+                Image(systemName: "xmark")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.borderless)
+            .opacity(hovering ? 1 : 0)
+            // Hidden buttons must not take clicks; VoiceOver still reaches them.
+            .allowsHitTesting(hovering)
+            .help("Close Tab")
+            .accessibilityLabel("Close Tab")
         }
+        .modifier(SidebarRowStyle(selected: selected, hovering: hovering))
         .onHover { hovering = $0 }
     }
 }
 
-/// A clickable sidebar row with the native selection and hover highlight.
-private struct HoverRow<Content: View>: View {
+/// A sidebar row: native selection and hover highlight with the shared row padding.
+/// Apply it to a row's whole content so the highlight covers the full row.
+struct SidebarRowStyle: ViewModifier {
     let selected: Bool
-    let action: () -> Void
-    @ViewBuilder let content: () -> Content
+    let hovering: Bool
 
-    @State private var hovering = false
-
-    var body: some View {
-        content()
+    func body(content: Content) -> some View {
+        content
             .padding(.horizontal, 6)
             .padding(.vertical, 4)
             .background(
@@ -262,9 +266,25 @@ private struct HoverRow<Content: View>: View {
                           : Color.clear)
             )
             .contentShape(Rectangle())
-            .onTapGesture(perform: action)
-            .onHover { hovering = $0 }
-            .accessibilityAddTraits(.isButton)
+    }
+}
+
+/// A clickable sidebar row: a real button (keyboard and VoiceOver) with the shared row style.
+private struct HoverRow<Content: View>: View {
+    let selected: Bool
+    let action: () -> Void
+    @ViewBuilder let content: () -> Content
+
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            content()
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .modifier(SidebarRowStyle(selected: selected, hovering: hovering))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
     }
 }
 

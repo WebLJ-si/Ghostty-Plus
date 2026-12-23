@@ -8,6 +8,8 @@ struct SidebarFilesView: View {
     @StateObject private var explorer = FileExplorer()
     @State private var recentExpanded = true
     @State private var showAllRecents = false
+    /// Explorer row under the pointer, for the hover highlight.
+    @State private var hoveredPath: String?
 
     private static let recentPreview = 6
 
@@ -149,40 +151,45 @@ struct SidebarFilesView: View {
     }
 
     private func entryRow(_ entry: FileEntry, expanded: Bool, indent: CGFloat) -> some View {
-        HStack(spacing: 4) {
+        let row = HStack(spacing: 4) {
             if entry.isDirectory {
                 Button {
                     explorer.toggle(entry.path)
                 } label: {
-                    Image(systemName: "chevron.right")
-                        .rotationEffect(.degrees(expanded ? 90 : 0))
-                        .frame(width: 12)
+                    HStack(spacing: 4) {
+                        Image(systemName: "chevron.right")
+                            .rotationEffect(.degrees(expanded ? 90 : 0))
+                            .frame(width: 12)
+                            .accessibilityHidden(true)
+                        Image(systemName: "folder")
+                            .foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
+                        Text(entry.name)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Spacer(minLength: 0)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(expanded ? "Collapse \(entry.name)" : "Expand \(entry.name)")
             } else {
                 Spacer().frame(width: 12)
+                Image(systemName: "doc")
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                Text(entry.name)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer(minLength: 0)
             }
-            Image(systemName: entry.isDirectory ? "folder" : "doc")
-                .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
-            Text(entry.name)
-                .lineLimit(1)
-                .truncationMode(.middle)
-            Spacer(minLength: 0)
+            rowAction(for: entry, visible: hoveredPath == entry.path)
         }
         .padding(.leading, indent)
-        .contentShape(Rectangle())
-        // Double click is declared first so it wins over the single click.
-        .onTapGesture(count: 2) {
-            if entry.isDirectory {
-                model.changeDirectory(to: entry.path)
-            } else {
-                model.insert(path: entry.path)
-            }
-        }
-        .onTapGesture {
-            if entry.isDirectory { explorer.toggle(entry.path) }
+        .modifier(SidebarRowStyle(selected: false, hovering: hoveredPath == entry.path))
+        .onHover { inside in
+            if inside { hoveredPath = entry.path } else if hoveredPath == entry.path { hoveredPath = nil }
         }
         .contextMenu {
             if entry.isDirectory {
@@ -193,6 +200,48 @@ struct SidebarFilesView: View {
             Button("Copy Path") { copyPath(entry.path) }
             if entry.isDirectory { pinButton(entry.path) }
             Button("Reveal in Finder") { reveal(entry.path) }
+        }
+
+        // Files only: double click inserts the path. Folders get no tap gesture here, so
+        // their single click is not delayed.
+        return Group {
+            if entry.isDirectory {
+                row
+            } else {
+                row
+                    .contentShape(Rectangle())
+                    .onTapGesture(count: 2) { model.insert(path: entry.path) }
+                    .accessibilityAction(named: "Insert path") { model.insert(path: entry.path) }
+            }
+        }
+    }
+
+    /// Small hover button at the end of an explorer row: "cd here" for folders, "Insert path" for files.
+    /// Hidden rows stay in the accessibility tree but take no clicks.
+    @ViewBuilder
+    private func rowAction(for entry: FileEntry, visible: Bool) -> some View {
+        if entry.isDirectory {
+            Button { model.changeDirectory(to: entry.path) } label: {
+                Image(systemName: "terminal")
+            }
+            .help("cd into this folder")
+            .accessibilityLabel("cd here")
+            .buttonStyle(.borderless)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .opacity(visible ? 1 : 0)
+            .allowsHitTesting(visible)
+        } else {
+            Button { model.insert(path: entry.path) } label: {
+                Image(systemName: "text.cursor")
+            }
+            .help("Insert this path into the terminal")
+            .accessibilityLabel("Insert path")
+            .buttonStyle(.borderless)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .opacity(visible ? 1 : 0)
+            .allowsHitTesting(visible)
         }
     }
 
