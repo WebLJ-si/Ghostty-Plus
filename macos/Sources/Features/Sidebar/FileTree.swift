@@ -80,6 +80,8 @@ final class FileExplorer: ObservableObject {
 
     /// Bumped on every re-root or refresh so late results from older loads are dropped.
     private var generation = 0
+    /// Last folder passed to `follow`, or nil if nothing was ever followed.
+    private var lastFollowed: String?
 
     init(root: String = NSHomeDirectory()) {
         self.root = root
@@ -93,10 +95,12 @@ final class FileExplorer: ObservableObject {
         return out
     }
 
-    /// Follows the terminal's folder. `nil` (no folder known) means home.
+    /// Follows the terminal's folder. Re-roots only when the value is new, so a manual
+    /// "Parent" browse is not undone. `nil` falls back to home only if nothing was followed yet.
     func follow(_ path: String?) {
-        let target = path ?? NSHomeDirectory()
-        guard target != root else { return }
+        guard let target = path ?? (lastFollowed == nil ? NSHomeDirectory() : nil),
+              target != lastFollowed else { return }
+        lastFollowed = target
         browse(target)
     }
 
