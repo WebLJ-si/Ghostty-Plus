@@ -7,9 +7,10 @@ struct AgentCard: View {
     var side: CGFloat = 40
     var subagent = false
     var linked = false
+    /// The session whose detail popover is open. Owned by the dock so a re-layout cannot close it.
+    @Binding var selected: String?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var showDetail = false
     // One-shot flashes. Each is set without animation to its rest value, then animated in the next pass.
     @State private var glyphOn = false
     @State private var ringOn = false
@@ -24,7 +25,7 @@ struct AgentCard: View {
     private var working: Bool { session.isWorking }
 
     var body: some View {
-        Button { showDetail = true } label: {
+        Button { selected = session.id } label: {
             Group {
                 switch style {
                 case .detailed: detailed
@@ -39,7 +40,10 @@ struct AgentCard: View {
         }
         .buttonStyle(.plain)
         .contentShape(Rectangle())
-        .popover(isPresented: $showDetail, arrowEdge: .trailing) { AgentDetailView(session: session) }
+        .popover(isPresented: Binding(
+            get: { selected == session.id },
+            set: { open in if !open && selected == session.id { selected = nil } }
+        ), arrowEdge: .trailing) { AgentDetailView(session: session) }
         .onAppear { seenEventID = session.events.last?.id }
         .onChange(of: session.events) { events in react(events) }
         .accessibilityElement(children: .ignore)

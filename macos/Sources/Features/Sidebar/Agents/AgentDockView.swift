@@ -10,6 +10,7 @@ struct AgentDockView: View {
     @AppStorage("sidebar.agents.collapsed") private var collapsed = false
     @State private var width: CGFloat = SidebarStore.defaultWidth
     @State private var bodyHeight: CGFloat = 0
+    @State private var selectedID: String?
 
     private static let inset: CGFloat = 8
 
@@ -62,29 +63,29 @@ struct AgentDockView: View {
                 style: style,
                 side: side,
                 subagent: session.parentID != nil,
-                linked: session.parentID != nil || parents.contains(session.id)
+                linked: session.parentID != nil || parents.contains(session.id),
+                selected: $selectedID
             )
             .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.85)))
         }
 
+        // One grid for every count, so changing the style never rebuilds the cards or closes their popovers.
+        let kind: GridItem.Size = style == .tiles ? .fixed(side) : .flexible()
+
         return ScrollView {
-            Group {
-                if style == .detailed {
-                    VStack(spacing: AgentLayout.spacing) { cards }
-                } else {
-                    let kind: GridItem.Size = style == .tiles ? .fixed(side) : .flexible()
-                    LazyVGrid(
-                        columns: Array(repeating: GridItem(kind, spacing: AgentLayout.spacing), count: columns),
-                        spacing: AgentLayout.spacing
-                    ) { cards }
-                }
-            }
+            LazyVGrid(
+                columns: Array(repeating: GridItem(kind, spacing: AgentLayout.spacing), count: columns),
+                spacing: AgentLayout.spacing
+            ) { cards }
             .padding(Self.inset)
             .background(GeometryReader { Color.clear.preference(key: DockHeightKey.self, value: $0.size.height) })
             .animation(reduceMotion ? SidebarMotion.fade : .easeInOut(duration: 0.25), value: sessions.map(\.id))
         }
         .frame(height: min(bodyHeight, maxHeight))
         .onPreferenceChange(DockHeightKey.self) { bodyHeight = $0 }
+        .onChange(of: sessions.map(\.id)) { ids in
+            if let open = selectedID, !ids.contains(open) { selectedID = nil }
+        }
     }
 }
 
