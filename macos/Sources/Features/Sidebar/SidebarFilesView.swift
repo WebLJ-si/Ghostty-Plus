@@ -11,14 +11,17 @@ struct SidebarFilesView: View {
     /// Explorer row under the pointer, for the hover highlight.
     @State private var hoveredPath: String?
 
-    private static let recentPreview = 6
+    private static let recentPreview = 4
 
     var body: some View {
-        List {
-            recentSection
-            explorerSection
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                recentSection
+                explorerSection
+            }
+            .padding(.horizontal, 6)
+            .padding(.bottom, 8)
         }
-        .listStyle(.sidebar)
         .onReceive(model.$pwd) { explorer.follow($0) }
     }
 
@@ -31,6 +34,7 @@ struct SidebarFilesView: View {
                 if store.recentFolders.isEmpty {
                     Text("No recent folders")
                         .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6)
                 } else {
                     let shown = showAllRecents
                         ? store.recentFolders
@@ -41,6 +45,7 @@ struct SidebarFilesView: View {
                             showAllRecents.toggle()
                         }
                         .buttonStyle(.link)
+                        .padding(.horizontal, 6)
                     }
                 }
             }
@@ -49,8 +54,13 @@ struct SidebarFilesView: View {
                 Button {
                     recentExpanded.toggle()
                 } label: {
-                    Label("Recent", systemImage: recentExpanded ? "chevron.down" : "chevron.right")
-                        .labelStyle(.titleAndIcon)
+                    HStack(spacing: 4) {
+                        Text("Recent")
+                        Image(systemName: recentExpanded ? "chevron.down" : "chevron.right")
+                            .font(.caption2)
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(recentExpanded ? "Collapse Recent" : "Expand Recent")
@@ -61,6 +71,8 @@ struct SidebarFilesView: View {
                         .accessibilityLabel("Clear recent folders")
                 }
             }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 4)
         }
     }
 
@@ -69,8 +81,12 @@ struct SidebarFilesView: View {
             model.changeDirectory(to: folder)
         } label: {
             FolderLabel(path: folder)
+                .modifier(SidebarRowStyle(selected: false, hovering: hoveredPath == "recent:" + folder))
         }
         .buttonStyle(.plain)
+        .onHover { inside in
+            if inside { hoveredPath = "recent:" + folder } else if hoveredPath == "recent:" + folder { hoveredPath = nil }
+        }
         .contextMenu {
             Button("Open in New Tab") { model.newTab(folder: folder) }
             pinButton(folder)
@@ -113,7 +129,9 @@ struct SidebarFilesView: View {
                 explorer.refresh()
             }
         }
-        .padding(.vertical, 2)
+        .padding(.horizontal, 6)
+        .padding(.top, 12)
+        .padding(.bottom, 4)
     }
 
     private func iconButton(_ symbol: String, _ label: String,
@@ -263,24 +281,28 @@ struct SidebarFilesView: View {
     }
 }
 
-/// Folder name on top, abbreviated parent path below.
+/// Folder name with its parent folder's name, on one line. The tooltip has the full path.
 private struct FolderLabel: View {
     let path: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text(URL(fileURLWithPath: path).lastPathComponent)
+        let url = URL(fileURLWithPath: path)
+        HStack(spacing: 6) {
+            Image(systemName: "clock")
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            Text(url.lastPathComponent)
                 .lineLimit(1)
                 .truncationMode(.middle)
-            Text(NSString(string: URL(fileURLWithPath: path).deletingLastPathComponent().path)
-                .abbreviatingWithTildeInPath)
+                .layoutPriority(1)
+            Spacer(minLength: 4)
+            Text(url.deletingLastPathComponent().lastPathComponent)
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
-                .truncationMode(.head)
+                .truncationMode(.middle)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .contentShape(Rectangle())
         .help(path)
     }
 }
