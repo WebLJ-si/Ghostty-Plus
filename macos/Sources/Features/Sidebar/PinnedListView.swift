@@ -72,7 +72,6 @@ struct PinRow: View {
     let pin: Pin
     @ObservedObject var store: SidebarStore
     let model: SidebarModel
-    let onEdit: () -> Void
 
     @State private var hovering = false
     @State private var insertionTargeted = false
