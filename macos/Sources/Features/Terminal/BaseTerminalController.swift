@@ -927,7 +927,6 @@ class BaseTerminalController: NSWindowController,
     }
 
     func pwdDidChange(to: URL?) {
-        if let path = to?.path { SidebarStore.shared.recordVisit(folder: path) }
         guard let window else { return }
 
         if derivedConfig.macosTitlebarProxyIcon == .visible {
