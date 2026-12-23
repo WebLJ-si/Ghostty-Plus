@@ -6,6 +6,15 @@ struct SidebarTab: Identifiable, Equatable {
     var title: String
     var pwd: String?
     var isSelected: Bool
+    /// True when the tab has a focused terminal surface to split.
+    var canSplit: Bool = false
+    /// True when the tab already has more than one split.
+    var isSplit: Bool = false
+}
+
+/// Split actions offered in the Tabs panel. The first six create splits, the last two act on existing ones.
+enum SidebarSplit: CaseIterable {
+    case right, left, down, up, threeColumns, grid, equalize, zoom
 }
 
 /// Per-window bridge between the sidebar views and the terminal. Views only talk to this.
@@ -64,7 +73,9 @@ final class SidebarModel: ObservableObject {
                 id: ObjectIdentifier(w),
                 title: w.title,
                 pwd: (w.windowController as? TerminalController)?.focusedSurface?.pwd,
-                isSelected: w == selected
+                isSelected: w == selected,
+                canSplit: (w.windowController as? TerminalController)?.focusedSurface != nil,
+                isSplit: (w.windowController as? TerminalController)?.surfaceTree.isSplit ?? false
             )
         }
         let newPwd = controller?.focusedSurface?.pwd
@@ -138,6 +149,52 @@ final class SidebarModel: ObservableObject {
               let view = inputSurface, let surface = view.surfaceModel else { return }
         surface.sendText(Ghostty.Shell.escape(path) + " ")
         Ghostty.moveFocus(to: view)
+    }
+
+    /// Applies a split action to the focused surface of `tab` (or of this window's tab when nil).
+    /// Selects that tab first, then gives keyboard focus back to the terminal.
+    func split(_ action: SidebarSplit, in tab: SidebarTab.ID? = nil) {
+        let terminal: TerminalController?
+        if let tab {
+            select(tab: tab)
+            terminal = window(for: tab)?.windowController as? TerminalController
+        } else {
+            terminal = controller
+        }
+        guard let terminal, let origin = terminal.focusedSurface else { return }
+
+        var last = origin
+        // Splits use the same inherited config as Ghostty's own split action, so new panes keep the cwd.
+        func add(_ from: Ghostty.SurfaceView, _ direction: SplitTree<Ghostty.SurfaceView>.NewDirection) -> Ghostty.SurfaceView? {
+            guard let raw = from.surface else { return nil }
+            let config = Ghostty.SurfaceConfiguration(from: ghostty_surface_inherited_config(raw, GHOSTTY_SURFACE_CONTEXT_SPLIT))
+            let view = terminal.newSplit(at: from, direction: direction, baseConfig: config)
+            if let view { last = view }
+            return view
+        }
+
+        switch action {
+        case .right: _ = add(origin, .right)
+        case .left: _ = add(origin, .left)
+        case .down: _ = add(origin, .down)
+        case .up: _ = add(origin, .up)
+        case .threeColumns:
+            // Each new column is split from the previous one, so the order is deterministic.
+            if let second = add(origin, .right) { _ = add(second, .right) }
+            terminal.equalizeSplits(terminal)
+        case .grid:
+            // Two columns from the origin, then a second row under each of them.
+            let right = add(origin, .right)
+            _ = add(origin, .down)
+            if let right { _ = add(right, .down) }
+            terminal.equalizeSplits(terminal)
+        case .equalize:
+            terminal.equalizeSplits(terminal)
+        case .zoom:
+            terminal.splitZoom(terminal)
+        }
+
+        Ghostty.moveFocus(to: last)
     }
 
     /// Gives keyboard focus back to the terminal, for when a sidebar form closes.
