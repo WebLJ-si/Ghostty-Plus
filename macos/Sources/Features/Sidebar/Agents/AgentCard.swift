@@ -18,6 +18,8 @@ struct AgentCard: View {
     @State private var bubble: CGFloat = 1
     @State private var pulse: CGFloat = 0
     @State private var linkOn = false
+    /// Last event this card has seen; events after it are new. Seeded on appear so old ones do not replay.
+    @State private var seenEventID: String?
 
     private var working: Bool { session.isWorking }
 
@@ -38,7 +40,8 @@ struct AgentCard: View {
         .buttonStyle(.plain)
         .contentShape(Rectangle())
         .popover(isPresented: $showDetail, arrowEdge: .trailing) { AgentDetailView(session: session) }
-        .onChange(of: session.events.last?.id) { _ in react() }
+        .onAppear { seenEventID = session.events.last?.id }
+        .onChange(of: session.events) { events in react(events) }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label)
         .accessibilityAddTraits(.isButton)
@@ -148,14 +151,21 @@ struct AgentCard: View {
 
     // MARK: - One-shot reactions to new events
 
-    private func react() {
-        guard let event = session.events.last else { return }
-        switch event.kind {
-        case .commit: commitFlash()
-        case .message:
+    /// Reacts once per kind to every event that arrived since the last one seen.
+    /// If the seen event was trimmed from the list, only the newest event counts as new.
+    private func react(_ events: [AgentEvent]) {
+        let fresh: ArraySlice<AgentEvent>
+        if let seen = seenEventID, let index = events.lastIndex(where: { $0.id == seen }) {
+            fresh = events[(index + 1)...]
+        } else {
+            fresh = events.suffix(1)
+        }
+        seenEventID = events.last?.id
+        let kinds = Set(fresh.map(\.kind))
+        if kinds.contains(.commit) { commitFlash() }
+        if kinds.contains(.message) {
             messageFlash()
             if linked { linkFlash() }
-        case .text, .tool: break
         }
     }
 
