@@ -72,7 +72,9 @@ final class ClaudeProvider: AgentProvider {
                 startedAt: AgentFiles.date(info["startedAt"]) ?? statusAt,
                 finishedAt: busy ? nil : statusAt,
                 lastActivity: lastActivity,
-                events: Array((main?.value.events ?? []).suffix(Self.eventLimit))
+                events: Array((main?.value.events ?? []).suffix(Self.eventLimit)),
+                pid: pid,
+                tmuxPane: (info["tmux"] as? String)?.split(separator: ".").last.map(String.init)
             ))
             result += subagents
         }

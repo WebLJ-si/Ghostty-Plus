@@ -1,12 +1,14 @@
 import SwiftUI
 
-/// One agent in the dock. Tapping it opens the detail popover with every event.
+/// One agent in the pane. Tapping it opens the detail popover with every event.
 struct AgentCard: View {
     let session: AgentSession
     let style: AgentLayout.Style
     var side: CGFloat = 40
     var subagent = false
     var linked = false
+    /// Take all the height offered and show the whole recent transcript.
+    var fills = false
     /// The session whose detail popover is open. Owned by the dock so a re-layout cannot close it.
     @Binding var selected: String?
 
@@ -64,12 +66,14 @@ struct AgentCard: View {
                     if working { BreathingDot() }
                 }
                 if let folder { Text(folder).font(.caption2).foregroundStyle(.secondary).lineLimit(1) }
-                ForEach(session.events.suffix(4)) { event in
-                    Text(event.text).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                ForEach(session.events.suffix(fills ? 12 : 4)) { event in
+                    Text(event.text).font(.caption2).foregroundStyle(.secondary).lineLimit(fills ? 2 : 1)
                 }
             }
         }
         .padding(8)
+        .frame(maxHeight: fills ? .infinity : nil, alignment: .topLeading)
+        .clipped()
         .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.05)))
         .padding(.leading, indent)
     }

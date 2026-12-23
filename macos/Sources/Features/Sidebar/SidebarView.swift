@@ -13,7 +13,6 @@ struct SidebarView: View {
     @Namespace private var pill
     /// +1 when the last switch moved right, -1 when it moved left. Sets the slide direction.
     @State private var direction: CGFloat = 1
-    @State private var height: CGFloat = 640
 
     var body: some View {
         VStack(spacing: 0) {
@@ -21,18 +20,9 @@ struct SidebarView: View {
             ZStack { panel }
                 .frame(maxHeight: .infinity)
                 .clipped()
-            // Hidden, the sidebar keeps width 0 in the tree, so the dock must not poll or animate.
-            if store.isVisible {
-                AgentDockView(monitor: .shared, maxHeight: height * 0.5)
-            }
         }
         .frame(width: width)
         .frame(maxHeight: .infinity)
-        .background(GeometryReader { geo in
-            Color.clear
-                .onAppear { height = geo.size.height }
-                .onChange(of: geo.size.height) { height = $0 }
-        })
         .background(Color(nsColor: .windowBackgroundColor))
         .overlay(alignment: .trailing) {
             Rectangle().fill(Color(nsColor: .separatorColor)).frame(width: 1)
@@ -186,10 +176,12 @@ struct SidebarHost<Content: View>: View {
     @ObservedObject private var store = SidebarStore.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let content: Content
+    @StateObject private var agents: AgentPaneModel
 
     init(model: SidebarModel, @ViewBuilder content: () -> Content) {
         self.model = model
         self.content = content()
+        _agents = StateObject(wrappedValue: AgentPaneModel(controller: model.controller))
     }
 
     var body: some View {
@@ -209,6 +201,7 @@ struct SidebarHost<Content: View>: View {
                     .disabled(!store.isVisible)
                     .accessibilityHidden(!store.isVisible)
                 content
+                AgentPaneView(pane: agents, available: proxy.size.width - (store.isVisible ? width : 0))
             }
         }
     }

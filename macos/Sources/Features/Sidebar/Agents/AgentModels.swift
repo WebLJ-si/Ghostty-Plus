@@ -32,6 +32,9 @@ struct AgentSession: Identifiable, Equatable {
     var lastActivity: Date
     /// Oldest first, at most 12.
     var events: [AgentEvent]
+    /// Root Claude sessions only: the process, and the tmux pane ("%13") if it runs in one.
+    var pid: Int?
+    var tmuxPane: String?
 
     var isWorking: Bool { finishedAt == nil }
 }

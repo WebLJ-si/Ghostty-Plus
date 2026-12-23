@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import Combine
 
 /// One app-wide poller of the agent tools' session files.
@@ -36,7 +36,7 @@ final class AgentMonitor: ObservableObject {
     }
 
     private func poll() {
-        guard watchers > 0, !polling else { return }
+        guard watchers > 0, !polling, NSApp.occlusionState.contains(.visible) else { return }
         polling = true
         let providers = self.providers
         Task {
