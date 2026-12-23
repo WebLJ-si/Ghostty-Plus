@@ -442,6 +442,26 @@ struct AgentProviderTests {
         #expect(AntigravityProvider(home: home).sessions(now: now).isEmpty)
     }
 
+    @Test func corruptTimestampsAreRejected() throws {
+        let now = Date()
+        #expect(AgentFiles.date(1e300) == nil)
+        #expect(AgentFiles.date(-1e300) == nil)
+        #expect(AgentFiles.date(Double.nan) == nil)
+        #expect(AgentFiles.date(-5) == nil)
+        #expect(AgentFiles.date("0001-01-01T00:00:00Z") == nil)
+        #expect(AgentFiles.date(ms(now + 2 * 86_400)) == nil)
+        #expect(AgentFiles.date(ms(now)) != nil)
+        #expect(AgentFiles.date(Int(now.timeIntervalSince1970)) != nil)
+        #expect(AgentFiles.date(iso(now)) != nil)
+
+        // A corrupt started_at falls back to the row's own timestamp instead of becoming the turn start.
+        let rollout = CodexProvider.parse([AgentFiles.Line(offset: 0, text: json([
+            "timestamp": iso(now), "type": "event_msg", "payload": ["type": "task_started", "started_at": 1e300],
+        ]))])
+        let opened = try #require(rollout.openSince)
+        #expect(abs(opened.timeIntervalSince(now)) < 1)
+    }
+
     @Test func commitDetectionMatchesOnlyGitCommitCommands() {
         for command in ["git commit -m fix", "cd repo && git commit -am x", "make; git commit",
                         "git -C ../app commit -m x", "git -c user.name=Me commit", "test -f x | git commit",

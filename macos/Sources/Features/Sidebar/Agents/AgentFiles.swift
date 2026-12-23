@@ -85,13 +85,19 @@ enum AgentFiles {
     }()
 
     /// ISO 8601 text, or a Unix time in milliseconds or seconds (told apart by size).
+    /// Values outside 2000 ... now + 1 day are corrupt and give nil, so they never reach interval arithmetic.
     static func date(_ value: Any?) -> Date? {
         if let text = value as? String {
-            return isoFractional.date(from: text) ?? isoPlain.date(from: text)
+            return (isoFractional.date(from: text) ?? isoPlain.date(from: text)).flatMap(sane)
         }
         guard let number = value as? NSNumber else { return nil }
         let seconds = number.doubleValue
-        return Date(timeIntervalSince1970: seconds > 1e11 ? seconds / 1000 : seconds)
+        return sane(Date(timeIntervalSince1970: seconds > 1e11 ? seconds / 1000 : seconds))
+    }
+
+    private static func sane(_ date: Date) -> Date? {
+        let earliest = Date(timeIntervalSince1970: 946_684_800)
+        return date >= earliest && date <= Date().addingTimeInterval(86_400) ? date : nil
     }
 
     /// Single line, trimmed, at most `maxTextLength` characters. Nil when nothing is left.
