@@ -3,10 +3,12 @@ import SwiftUI
 /// Bottom of the sidebar: one card or square per agent. Takes no space while there are none.
 struct AgentDockView: View {
     @ObservedObject var monitor: AgentMonitor
+    /// The sidebar's own height cap for the list, so the dock never pushes the panel out.
+    var maxHeight: CGFloat = 320
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("sidebar.agents.collapsed") private var collapsed = false
-    @State private var width: CGFloat = SidebarView.width
+    @State private var width: CGFloat = SidebarStore.defaultWidth
     @State private var bodyHeight: CGFloat = 0
 
     private static let inset: CGFloat = 8
@@ -45,7 +47,7 @@ struct AgentDockView: View {
         .onDisappear { monitor.unsubscribe() }
     }
 
-    /// Scrolls once the cards pass about half the screen, so the dock never takes over the sidebar.
+    /// Scrolls once the cards pass about half the sidebar, so the dock never takes over the sidebar.
     private var list: some View {
         let sessions = monitor.sessions
         let style = AgentLayout.style(count: sessions.count)
@@ -53,7 +55,6 @@ struct AgentDockView: View {
         let columns = AgentLayout.columns(for: style, width: inner)
         let side = AgentLayout.tileSide(width: inner, columns: columns)
         let parents = Set(sessions.compactMap(\.parentID))
-        let maxHeight = (NSScreen.main?.visibleFrame.height ?? 800) * 0.5
 
         let cards = ForEach(sessions) { session in
             AgentCard(

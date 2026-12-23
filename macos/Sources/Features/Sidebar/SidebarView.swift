@@ -13,6 +13,7 @@ struct SidebarView: View {
     @Namespace private var pill
     /// +1 when the last switch moved right, -1 when it moved left. Sets the slide direction.
     @State private var direction: CGFloat = 1
+    @State private var height: CGFloat = 640
 
     var body: some View {
         VStack(spacing: 0) {
@@ -20,10 +21,15 @@ struct SidebarView: View {
             ZStack { panel }
                 .frame(maxHeight: .infinity)
                 .clipped()
-            AgentDockView(monitor: .shared)
+            AgentDockView(monitor: .shared, maxHeight: height * 0.5)
         }
         .frame(width: width)
         .frame(maxHeight: .infinity)
+        .background(GeometryReader { geo in
+            Color.clear
+                .onAppear { height = geo.size.height }
+                .onChange(of: geo.size.height) { height = $0 }
+        })
         .background(Color(nsColor: .windowBackgroundColor))
         .overlay(alignment: .trailing) {
             Rectangle().fill(Color(nsColor: .separatorColor)).frame(width: 1)
