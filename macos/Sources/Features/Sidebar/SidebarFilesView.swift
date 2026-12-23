@@ -1,9 +1,237 @@
+import AppKit
 import SwiftUI
 
 /// "Files" panel: recent folders and a file explorer rooted at the current folder.
 struct SidebarFilesView: View {
     @ObservedObject var model: SidebarModel
     @ObservedObject var store: SidebarStore
+    @StateObject private var explorer = FileExplorer()
+    @State private var recentExpanded = true
+    @State private var showAllRecents = false
 
-    var body: some View { Color.clear }
+    private static let recentPreview = 6
+
+    var body: some View {
+        List {
+            recentSection
+            explorerSection
+        }
+        .listStyle(.sidebar)
+        .onReceive(model.$pwd) { explorer.follow($0) }
+    }
+
+    // MARK: Recent
+
+    @ViewBuilder
+    private var recentSection: some View {
+        Section {
+            if recentExpanded {
+                if store.recentFolders.isEmpty {
+                    Text("No recent folders")
+                        .foregroundStyle(.secondary)
+                } else {
+                    let shown = showAllRecents
+                        ? store.recentFolders
+                        : Array(store.recentFolders.prefix(Self.recentPreview))
+                    ForEach(shown, id: \.self) { recentRow($0) }
+                    if store.recentFolders.count > Self.recentPreview {
+                        Button(showAllRecents ? "Show fewer" : "Show all") {
+                            showAllRecents.toggle()
+                        }
+                        .buttonStyle(.link)
+                    }
+                }
+            }
+        } header: {
+            HStack {
+                Button {
+                    recentExpanded.toggle()
+                } label: {
+                    Label("Recent", systemImage: recentExpanded ? "chevron.down" : "chevron.right")
+                        .labelStyle(.titleAndIcon)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(recentExpanded ? "Collapse Recent" : "Expand Recent")
+                Spacer()
+                if !store.recentFolders.isEmpty {
+                    Button("Clear") { store.clearRecents() }
+                        .buttonStyle(.link)
+                        .accessibilityLabel("Clear recent folders")
+                }
+            }
+        }
+    }
+
+    private func recentRow(_ folder: String) -> some View {
+        Button {
+            model.changeDirectory(to: folder)
+        } label: {
+            FolderLabel(path: folder)
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button("Open in New Tab") { model.newTab(folder: folder) }
+            pinButton(folder)
+        }
+    }
+
+    // MARK: Explorer
+
+    @ViewBuilder
+    private var explorerSection: some View {
+        Section {
+            ForEach(explorer.rows) { explorerRow($0) }
+        } header: {
+            explorerHeader
+        }
+    }
+
+    private var explorerHeader: some View {
+        let root = explorer.root
+        let parent = URL(fileURLWithPath: root).deletingLastPathComponent().path
+        return HStack(spacing: 8) {
+            Text(URL(fileURLWithPath: root).lastPathComponent)
+                .font(.headline)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .help(root)
+            Spacer(minLength: 4)
+            iconButton("arrow.up", "Parent folder", disabled: parent == root) {
+                explorer.browse(parent)
+            }
+            iconButton(store.isPinned(folder: root) ? "pin.slash" : "pin",
+                       store.isPinned(folder: root) ? "Unpin folder" : "Pin folder") {
+                store.togglePin(folder: root)
+            }
+            iconButton(explorer.showHidden ? "eye.slash" : "eye",
+                       explorer.showHidden ? "Hide hidden files" : "Show hidden files") {
+                explorer.showHidden.toggle()
+            }
+            iconButton("arrow.clockwise", "Refresh") {
+                explorer.refresh()
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    private func iconButton(_ symbol: String, _ label: String,
+                            disabled: Bool = false,
+                            action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+        }
+        .buttonStyle(.borderless)
+        .help(label)
+        .accessibilityLabel(label)
+        .disabled(disabled)
+    }
+
+    @ViewBuilder
+    private func explorerRow(_ row: FileExplorer.Row) -> some View {
+        let indent = CGFloat(row.depth) * 14
+        switch row.kind {
+        case let .entry(entry, expanded):
+            entryRow(entry, expanded: expanded, indent: indent)
+        case .loading:
+            ProgressView()
+                .controlSize(.small)
+                .padding(.leading, indent)
+        case .unreadable:
+            Label("Can't read folder", systemImage: "exclamationmark.triangle")
+                .foregroundStyle(.secondary)
+                .padding(.leading, indent)
+        case let .more(count):
+            Text("\(count) more not shown")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(.leading, indent)
+        }
+    }
+
+    private func entryRow(_ entry: FileEntry, expanded: Bool, indent: CGFloat) -> some View {
+        HStack(spacing: 4) {
+            if entry.isDirectory {
+                Button {
+                    explorer.toggle(entry.path)
+                } label: {
+                    Image(systemName: "chevron.right")
+                        .rotationEffect(.degrees(expanded ? 90 : 0))
+                        .frame(width: 12)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(expanded ? "Collapse \(entry.name)" : "Expand \(entry.name)")
+            } else {
+                Spacer().frame(width: 12)
+            }
+            Image(systemName: entry.isDirectory ? "folder" : "doc")
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            Text(entry.name)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer(minLength: 0)
+        }
+        .padding(.leading, indent)
+        .contentShape(Rectangle())
+        // Double click is declared first so it wins over the single click.
+        .onTapGesture(count: 2) {
+            if entry.isDirectory {
+                model.changeDirectory(to: entry.path)
+            } else {
+                model.insert(path: entry.path)
+            }
+        }
+        .onTapGesture {
+            if entry.isDirectory { explorer.toggle(entry.path) }
+        }
+        .contextMenu {
+            if entry.isDirectory {
+                Button("cd Here") { model.changeDirectory(to: entry.path) }
+                Button("Open in New Tab") { model.newTab(folder: entry.path) }
+            }
+            Button("Insert Path") { model.insert(path: entry.path) }
+            Button("Copy Path") { copyPath(entry.path) }
+            if entry.isDirectory { pinButton(entry.path) }
+            Button("Reveal in Finder") { reveal(entry.path) }
+        }
+    }
+
+    // MARK: Shared
+
+    private func pinButton(_ folder: String) -> some View {
+        Button(store.isPinned(folder: folder) ? "Unpin" : "Pin") {
+            store.togglePin(folder: folder)
+        }
+    }
+
+    private func copyPath(_ path: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(path, forType: .string)
+    }
+
+    private func reveal(_ path: String) {
+        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+    }
+}
+
+/// Folder name on top, abbreviated parent path below.
+private struct FolderLabel: View {
+    let path: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(URL(fileURLWithPath: path).lastPathComponent)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Text(NSString(string: URL(fileURLWithPath: path).deletingLastPathComponent().path)
+                .abbreviatingWithTildeInPath)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.head)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .help(path)
+    }
 }
