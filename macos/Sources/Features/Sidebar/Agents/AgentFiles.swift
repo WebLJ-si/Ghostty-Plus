@@ -85,13 +85,19 @@ enum AgentFiles {
     }()
 
     /// ISO 8601 text, or a Unix time in milliseconds or seconds (told apart by size).
+    /// Values outside 2000 ... now + 1 day are corrupt and give nil, so they never reach interval arithmetic.
     static func date(_ value: Any?) -> Date? {
         if let text = value as? String {
-            return isoFractional.date(from: text) ?? isoPlain.date(from: text)
+            return (isoFractional.date(from: text) ?? isoPlain.date(from: text)).flatMap(sane)
         }
         guard let number = value as? NSNumber else { return nil }
         let seconds = number.doubleValue
-        return Date(timeIntervalSince1970: seconds > 1e11 ? seconds / 1000 : seconds)
+        return sane(Date(timeIntervalSince1970: seconds > 1e11 ? seconds / 1000 : seconds))
+    }
+
+    private static func sane(_ date: Date) -> Date? {
+        let earliest = Date(timeIntervalSince1970: 946_684_800)
+        return date >= earliest && date <= Date().addingTimeInterval(86_400) ? date : nil
     }
 
     /// Single line, trimmed, at most `maxTextLength` characters. Nil when nothing is left.
@@ -118,14 +124,40 @@ enum AgentFiles {
         return AgentEvent(id: id, kind: kind, text: clipped, date: date)
     }
 
-    /// True when a shell command runs `git commit`.
+    /// True when a shell command runs `git commit` as a command: at the start or after ; & | ( or a newline,
+    /// with optional `-C dir` / `-c k=v`. Quoted text is blanked first, so `grep "git commit"` does not match.
     static func isCommit(_ command: String) -> Bool {
-        command.range(of: #"\bgit\s+commit\b"#, options: .regularExpression) != nil
+        let unquoted = command.replacingOccurrences(of: #""(?:\\.|[^"\\])*"|'[^']*'"#, with: "\"\"",
+                                                    options: .regularExpression)
+        return unquoted.range(of: #"(^|[;&|(\n])\s*git(\s+-C\s+\S+|\s+-c\s+\S+)*\s+commit(?![\w-])"#,
+                              options: .regularExpression) != nil
     }
 
     static func folderName(_ path: String?) -> String? {
         guard let path, !path.isEmpty else { return nil }
         return URL(fileURLWithPath: path).lastPathComponent
+    }
+
+    /// Start time of a running process, from the kernel (sysctl KERN_PROC_PID). Nil when it cannot be read.
+    static func processStart(_ pid: Int) -> Date? {
+        guard pid > 0, pid <= Int(Int32.max) else { return nil }
+        var info = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.stride
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, Int32(pid)]
+        guard sysctl(&mib, UInt32(mib.count), &info, &size, nil, 0) == 0, size >= MemoryLayout<kinfo_proc>.stride,
+              info.kp_proc.p_pid == Int32(pid) else { return nil }
+        let start = info.kp_proc.p_starttime
+        return Date(timeIntervalSince1970: TimeInterval(start.tv_sec) + TimeInterval(start.tv_usec) / 1_000_000)
+    }
+
+    /// The `procStart` of a Claude session file, e.g. "Tue Dec 23 14:03:22 2026". The clock is UTC and the
+    /// seconds are whole: checked against the kernel's start times on this machine.
+    static func procStart(_ text: String) -> Date? {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "UTC")
+        formatter.dateFormat = "EEE MMM d HH:mm:ss yyyy"
+        return formatter.date(from: text)
     }
 
     /// True when the process exists (EPERM means it exists but belongs to someone else).
