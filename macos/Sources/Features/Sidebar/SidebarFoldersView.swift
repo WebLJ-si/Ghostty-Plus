@@ -1,9 +1,204 @@
+import AppKit
 import SwiftUI
 
-/// "Folders" panel: recent folders and a button for the macOS open panel.
+/// "Folders" panel: a button for the system file browser, a filter, and the recent folders.
 struct SidebarFoldersView: View {
     @ObservedObject var model: SidebarModel
     @ObservedObject var store: SidebarStore
 
-    var body: some View { Color.clear }
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var filter = ""
+    /// Recent folders that no longer exist. Checked off the main thread.
+    @State private var missing: Set<String> = []
+
+    private var filtered: [String] {
+        let query = filter.trimmingCharacters(in: .whitespaces)
+        guard !query.isEmpty else { return store.recentFolders }
+        return store.recentFolders.filter { $0.localizedCaseInsensitiveContains(query) }
+    }
+
+    private var animation: Animation? { reduceMotion ? nil : .easeInOut(duration: 0.2) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button(action: browse) {
+                Label("Browse…", systemImage: "folder")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.large)
+            .padding(.horizontal, 8)
+            .help("Choose a folder or file in the macOS file browser")
+
+            TextField("Filter folders", text: $filter)
+                .textFieldStyle(.roundedBorder)
+                .padding(.horizontal, 8)
+                .accessibilityLabel("Filter recent folders")
+
+            HStack {
+                Text("Recent")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("Clear", action: clear)
+                    .buttonStyle(.plain)
+                    .font(.caption)
+                    .disabled(store.recentFolders.isEmpty)
+            }
+            .padding(.horizontal, 12)
+
+            if store.recentFolders.isEmpty {
+                emptyState("No recent folders yet.\nFolders you visit in the terminal appear here.")
+            } else if filtered.isEmpty {
+                emptyState("No matching folders.")
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 2) {
+                        ForEach(filtered, id: \.self) { path in
+                            FolderRow(
+                                model: model,
+                                path: path,
+                                pinned: store.isPinned(folder: path),
+                                missing: missing.contains(path),
+                                togglePin: { store.togglePin(folder: path) }
+                            )
+                            .transition(.opacity)
+                        }
+                    }
+                    .padding(.horizontal, 6)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .padding(.vertical, 4)
+        .animation(animation, value: filtered)
+        .task(id: store.recentFolders) { await checkExistence() }
+    }
+
+    private func emptyState(_ text: String) -> some View {
+        Text(text)
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 12)
+            .padding(.top, 24)
+    }
+
+    private func clear() {
+        withAnimation(animation) { store.clearRecents() }
+    }
+
+    /// Opens the native open panel without blocking the terminal. Nothing is opened or run here:
+    /// a directory is cd'ed into and a file's escaped path is inserted, as the other panels do.
+    private func browse() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = model.pwd.map { URL(fileURLWithPath: $0, isDirectory: true) }
+        let finish: (NSApplication.ModalResponse) -> Void = { response in
+            guard response == .OK, let url = panel.url else { return }
+            choose(url.path)
+        }
+        if let window = NSApp.keyWindow {
+            panel.beginSheetModal(for: window, completionHandler: finish)
+        } else {
+            panel.begin(completionHandler: finish)
+        }
+    }
+
+    private func choose(_ path: String) {
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) else { return }
+        if isDirectory.boolValue {
+            model.changeDirectory(to: path)
+        } else {
+            model.insert(path: path)
+        }
+    }
+
+    /// Marks recent folders that have been removed or moved. The file system is read off the main thread.
+    private func checkExistence() async {
+        let folders = store.recentFolders
+        missing = await Task.detached(priority: .utility) {
+            Set(folders.filter { !FileManager.default.fileExists(atPath: $0) })
+        }.value
+    }
+}
+
+/// One recent folder: click to cd, hover buttons for pin and new tab, context menu for the rest.
+private struct FolderRow: View {
+    @ObservedObject var model: SidebarModel
+    let path: String
+    let pinned: Bool
+    let missing: Bool
+    let togglePin: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hovering = false
+
+    private var name: String { (path as NSString).lastPathComponent }
+
+    private var parent: String {
+        ((path as NSString).deletingLastPathComponent as NSString).abbreviatingWithTildeInPath
+    }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Button { model.changeDirectory(to: path) } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "folder")
+                        .foregroundStyle(.secondary)
+                        .frame(width: 16)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(name).lineLimit(1)
+                        Text(parent)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(missing ? "\(path) (no longer exists)" : path)
+
+            HStack(spacing: 2) {
+                hoverButton(pinned ? "pin.fill" : "pin", pinned ? "Unpin" : "Pin", togglePin)
+                hoverButton("plus.rectangle.on.rectangle", "Open in New Tab") { model.newTab(folder: path) }
+            }
+            .opacity(hovering || pinned ? 1 : 0)
+        }
+        .modifier(SidebarRowStyle(selected: false, hovering: hovering))
+        .opacity(missing ? 0.45 : 1)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovering)
+        .onHover { hovering = $0 }
+        .draggable(URL(fileURLWithPath: path))
+        .contextMenu {
+            Button("Open in New Tab") { model.newTab(folder: path) }
+            Button(pinned ? "Unpin" : "Pin", action: togglePin)
+            Divider()
+            Button("Copy Path") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(path, forType: .string)
+            }
+            Button("Reveal in Finder") {
+                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+            }
+        }
+    }
+
+    private func hoverButton(_ symbol: String, _ label: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .frame(width: 20, height: 20)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.secondary)
+        .help(label)
+        .accessibilityLabel(label)
+    }
 }
