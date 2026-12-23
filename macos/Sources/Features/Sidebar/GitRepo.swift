@@ -72,28 +72,66 @@ enum GitRepo {
     static let worktreeLimit = 20
     static let branchLimit = 100
     static let outputLimit = 4_000_000
-    static let timeout: TimeInterval = 5
+    static let readTimeout: TimeInterval = 5
 
     private static let configArgs = [
         "-c", "core.fsmonitor=false",
         "-c", "core.hooksPath=/dev/null",
         "-c", "core.quotepath=false",
+        "-c", "core.sshCommand=false",
+        "-c", "protocol.allow=never",
         "--no-optional-locks",
     ]
+
+    /// `-c` overrides that disable every filter driver the repository defines itself, in its local
+    /// config or, when `extensions.worktreeConfig` is on, its worktree config. Clean, smudge and
+    /// process commands from a hostile `.git/config` would otherwise run during status and checkout.
+    /// Global and system drivers are left alone, so a global git-lfs keeps working.
+    /// Nil when the config cannot be read: the caller must then not run git at all.
+    static func filterOverrides(in directory: String) -> [String]? {
+        var scopes = ["--local"]
+        let ext = run(["config", "--local", "--includes", "--bool", "extensions.worktreeConfig"], in: directory)
+        switch ext.status {
+        case 0: if ext.text?.trimmingCharacters(in: .newlines) == "true" { scopes.append("--worktree") }
+        case 1: break
+        default: return nil
+        }
+
+        var names = Set<String>()
+        for scope in scopes {
+            let out = run(["config", scope, "--includes", "--name-only", "--get-regexp", "^filter\\."],
+                          in: directory)
+            // Exit 1 means no filter keys in this scope; anything else means the config is unreadable.
+            if out.status == 1 { continue }
+            guard out.status == 0, let text = out.text else { return nil }
+            for line in text.split(separator: "\n") {
+                // "filter.<name>.<variable>", where <name> may itself contain dots.
+                let key = line.dropFirst("filter.".count)
+                if let dot = key.lastIndex(of: ".") { names.insert(String(key[..<dot])) }
+            }
+        }
+
+        return names.sorted().flatMap { name in
+            ["clean", "smudge", "process"].flatMap { ["-c", "filter.\(name).\($0)="] }
+                + ["-c", "filter.\(name).required=false"]
+        }
+    }
 
     // MARK: - Reading
 
     /// Snapshot of the repository containing `path`, or nil when it is not inside a work tree.
     /// Blocks for up to a few timeouts, so call it off the main thread.
     static func snapshot(at path: String) -> Snapshot? {
-        guard let top = run(["rev-parse", "--show-toplevel"], in: path).text else { return nil }
+        guard let overrides = filterOverrides(in: path),
+              let top = run(["rev-parse", "--show-toplevel"], in: path).text
+        else { return nil }
         let root = top.trimmingCharacters(in: .newlines)
         guard !root.isEmpty,
-              let statusOut = run(["status", "--porcelain=v2", "-z", "--branch"], in: root).data
+              let statusOut = run(statusArgs, in: root, overrides: overrides).data
         else { return nil }
 
         let status = parseStatus(statusOut, root: root)
-        let worktrees = listWorktrees(root: root, currentChanges: status.total)
+        let worktrees = listWorktrees(root: root, overrides: overrides, currentChanges: status.total)
         let branches = listBranches(root: root)
 
         return Snapshot(
@@ -177,16 +215,21 @@ enum GitRepo {
         return result
     }
 
-    private static func listWorktrees(root: String, currentChanges: Int) -> [Worktree] {
-        guard let data = run(["worktree", "list", "--porcelain", "-z"], in: root).data else { return [] }
+    private static let statusArgs = ["status", "--porcelain=v2", "-z", "--branch", "--ignore-submodules=all"]
+
+    private static func listWorktrees(root: String, overrides: [String], currentChanges: Int) -> [Worktree] {
+        guard let data = run(["worktree", "list", "--porcelain", "-z"], in: root, overrides: overrides).data
+        else { return [] }
         let current = canonical(root)
         return parseWorktrees(data).prefix(worktreeLimit).enumerated().map { index, entry in
             let isCurrent = canonical(entry.path) == current
             // The current worktree already has its status, so only the others are read again.
             var changes = currentChanges
             if !isCurrent {
-                changes = run(["status", "--porcelain=v2", "-z"], in: entry.path).data
-                    .map { parseStatus($0, root: entry.path).total } ?? 0
+                changes = filterOverrides(in: entry.path).flatMap { own in
+                    run(statusArgs, in: entry.path, overrides: own).data
+                        .map { parseStatus($0, root: entry.path).total }
+                } ?? 0
             }
             return Worktree(path: entry.path, branch: entry.branch, changes: changes,
                             isMain: index == 0, isCurrent: isCurrent)
@@ -224,14 +267,20 @@ enum GitRepo {
         } catch {
             throw Failure(message: error.localizedDescription)
         }
-        let result = run(["worktree", "add", "-b", name, path], in: root)
+        guard let overrides = filterOverrides(in: root) else {
+            throw Failure(message: "Could not read this repository's git config.")
+        }
+        let result = run(["worktree", "add", "-b", name, path], in: root, overrides: overrides)
         guard result.status == 0 else { throw Failure(message: result.errorText) }
         return path
     }
 
     /// Removes a linked worktree. Git refuses dirty or locked worktrees, and so do we: no --force.
     static func worktreeRemove(path: String, root: String) throws {
-        let result = run(["worktree", "remove", path], in: root)
+        guard let overrides = filterOverrides(in: root) else {
+            throw Failure(message: "Could not read this repository's git config.")
+        }
+        let result = run(["worktree", "remove", path], in: root, overrides: overrides)
         guard result.status == 0 else { throw Failure(message: result.errorText) }
     }
 
@@ -257,15 +306,17 @@ enum GitRepo {
     }
 
     /// Runs git in `directory`. `data` is nil if git could not start, timed out or failed.
-    static func run(_ args: [String], in directory: String) -> Output {
+    static func run(_ args: [String], in directory: String, overrides: [String] = [],
+                    timeout: TimeInterval = readTimeout) -> Output {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
-        process.arguments = configArgs + args
+        process.arguments = configArgs + overrides + args
         process.currentDirectoryURL = URL(fileURLWithPath: directory, isDirectory: true)
         // Drop every GIT_* variable (GIT_DIR, GIT_CONFIG_*, GIT_EXTERNAL_DIFF...) so the user's
         // environment cannot point git at another repository or add commands.
         var env = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("GIT_") }
         env["GIT_OPTIONAL_LOCKS"] = "0"
+        env["GIT_NO_LAZY_FETCH"] = "1"
         env["GIT_TERMINAL_PROMPT"] = "0"
         process.environment = env
         process.standardInput = FileHandle.nullDevice

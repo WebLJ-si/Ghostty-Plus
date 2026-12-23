@@ -196,4 +196,56 @@ struct GitRepoTests {
         }
         #expect(!FileManager.default.fileExists(atPath: dir + "/.claude/worktrees"))
     }
+
+    // MARK: - Hostile repositories
+
+    /// A repo whose own config defines clean and smudge filters that only touch `marker`.
+    /// The attribute is committed first, so the commit itself does not run the filter.
+    private func makeHostileRepo(marker: String) throws -> String {
+        let dir = try makeRepo()
+        try "*.txt filter=evil\n".write(toFile: dir + "/.gitattributes", atomically: true, encoding: .utf8)
+        _ = try git(["add", ".gitattributes"], in: dir)
+        _ = try git(["commit", "-q", "-m", "attributes"], in: dir)
+        _ = try git(["config", "filter.evil.clean", "/usr/bin/touch \(marker)"], in: dir)
+        _ = try git(["config", "filter.evil.smudge", "/usr/bin/touch \(marker)"], in: dir)
+        // Same size as "one\n": git only compares contents, and so runs the clean filter, when the size matches.
+        try "two\n".write(toFile: dir + "/a.txt", atomically: true, encoding: .utf8)
+        return dir
+    }
+
+    private func markerPath() -> String {
+        FileManager.default.temporaryDirectory.appendingPathComponent("ghostly-marker-\(UUID().uuidString)").path
+    }
+
+    @Test func statusNeverRunsRepoFilterDriver() throws {
+        let marker = markerPath()
+        let dir = try makeHostileRepo(marker: marker)
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        defer { try? FileManager.default.removeItem(atPath: marker) }
+
+        let snap = try #require(GitRepo.snapshot(at: dir))
+        #expect(snap.total == 1)
+        #expect(!FileManager.default.fileExists(atPath: marker))
+    }
+
+    @Test func worktreeAddNeverRunsRepoFilterDriver() throws {
+        let marker = markerPath()
+        let dir = try makeHostileRepo(marker: marker)
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        defer { try? FileManager.default.removeItem(atPath: marker) }
+
+        let path = try GitRepo.worktreeAdd(name: "hostile", root: dir, mainPath: dir)
+        #expect(FileManager.default.fileExists(atPath: path + "/a.txt"))
+        #expect(!FileManager.default.fileExists(atPath: marker))
+    }
+
+    @Test func unreadableConfigStopsGit() throws {
+        let dir = try makeRepo()
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let config = dir + "/.git/config"
+        try (String(contentsOfFile: config, encoding: .utf8) + "[filter \"broken\"\n")
+            .write(toFile: config, atomically: true, encoding: .utf8)
+        #expect(GitRepo.filterOverrides(in: dir) == nil)
+        #expect(GitRepo.snapshot(at: dir) == nil)
+    }
 }
