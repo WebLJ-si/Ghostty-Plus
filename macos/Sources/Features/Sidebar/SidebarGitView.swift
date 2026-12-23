@@ -21,9 +21,13 @@ struct SidebarGitView: View {
     @State private var busy: String?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.controlActiveState) private var controlActive
+    /// Only the key window polls. Every tab has its own sidebar, and the others stay still.
+    @State private var windowIsKey = true
 
-    /// Reloads on appear, on a pwd change and on the refresh button. The loop is cancelled when
-    /// the panel goes away, so a hidden panel does no work.
+    /// Reloads on appear, on a pwd change and on the refresh button, reading every worktree.
+    /// The 5 second timer reads only the current worktree, and only while the window is key.
+    /// The loop is cancelled when the panel goes away, so a hidden panel does no work.
     private struct Trigger: Hashable {
         let pwd: String?
         let count: Int
@@ -41,10 +45,13 @@ struct SidebarGitView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
+        .onChange(of: controlActive) { active in windowIsKey = active == .key }
         .task(id: Trigger(pwd: model.pwd, count: refreshCount)) {
+            await reload(countAll: true)
             while !Task.isCancelled {
-                await reload()
                 try? await Task.sleep(for: .seconds(5))
+                guard windowIsKey, !Task.isCancelled else { continue }
+                await reload(countAll: false)
             }
         }
         .alert("Remove Worktree?", isPresented: presence($pendingRemove), presenting: pendingRemove) { plan in
@@ -339,22 +346,21 @@ struct SidebarGitView: View {
         busy = label
         Task { @MainActor in
             defer { busy = nil }
-            do {
-                let value = try await Task.detached(priority: .utility) { try work() }.value
-                done(value)
-            } catch {
-                message = error.localizedDescription
+            switch await GitRepo.perform({ Result { try work() } }) {
+            case .success(let value): done(value)
+            case .failure(let error): message = error.localizedDescription
             }
         }
     }
 
-    private func reload() async {
+    private func reload(countAll: Bool) async {
         guard let pwd = model.pwd else {
             snapshot = nil
             loaded = true
             return
         }
-        let result = await Task.detached(priority: .utility) { GitRepo.snapshot(at: pwd) }.value
+        let previous = snapshot?.worktrees ?? []
+        let result = await GitRepo.perform { GitRepo.snapshot(at: pwd, countAllWorktrees: countAll, previous: previous) }
         // Drop the result if the folder changed while git was running, or the panel went away.
         guard !Task.isCancelled, model.pwd == pwd else { return }
         if snapshot != result { snapshot = result }

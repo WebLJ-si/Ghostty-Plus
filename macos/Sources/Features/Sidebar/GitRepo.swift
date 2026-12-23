@@ -123,7 +123,9 @@ enum GitRepo {
 
     /// Snapshot of the repository containing `path`, or nil when it is not inside a work tree.
     /// Blocks for up to a few timeouts, so call it off the main thread.
-    static func snapshot(at path: String) -> Snapshot? {
+    /// `countAllWorktrees: false` (the timer) reads only this worktree and keeps the other change
+    /// counts from `previous`. Reading every worktree is slow, so it happens on appear and on demand.
+    static func snapshot(at path: String, countAllWorktrees: Bool = true, previous: [Worktree] = []) -> Snapshot? {
         guard let overrides = filterOverrides(in: path),
               let top = run(["rev-parse", "--show-toplevel"], in: path).text
         else { return nil }
@@ -133,7 +135,8 @@ enum GitRepo {
         else { return nil }
 
         let status = parseStatus(statusOut, root: root)
-        let worktrees = listWorktrees(root: root, overrides: overrides, currentChanges: status.total)
+        let worktrees = listWorktrees(root: root, overrides: overrides, currentChanges: status.total,
+                                      countAll: countAllWorktrees, previous: previous)
         let branches = listBranches(root: root)
 
         return Snapshot(
@@ -219,7 +222,8 @@ enum GitRepo {
 
     private static let statusArgs = ["status", "--porcelain=v2", "-z", "--branch", "--ignore-submodules=all"]
 
-    private static func listWorktrees(root: String, overrides: [String], currentChanges: Int) -> [Worktree] {
+    private static func listWorktrees(root: String, overrides: [String], currentChanges: Int,
+                                      countAll: Bool, previous: [Worktree]) -> [Worktree] {
         guard let data = run(["worktree", "list", "--porcelain", "-z"], in: root, overrides: overrides).data
         else { return [] }
         let current = canonical(root)
@@ -227,7 +231,9 @@ enum GitRepo {
             let isCurrent = canonical(entry.path) == current
             // The current worktree already has its status, so only the others are read again.
             var changes = currentChanges
-            if !isCurrent {
+            if !isCurrent && !countAll {
+                changes = previous.first { $0.path == entry.path }?.changes ?? 0
+            } else if !isCurrent {
                 changes = filterOverrides(in: entry.path).flatMap { own in
                     run(statusArgs, in: entry.path, overrides: own).data
                         .map { parseStatus($0, root: entry.path).total }
@@ -320,6 +326,16 @@ enum GitRepo {
     }
 
     // MARK: - Running git
+
+    /// Git runs on its own queue, so waiting on a process never ties up Swift's cooperative pool.
+    private static let queue = DispatchQueue(label: "Ghostty.GitRepo", qos: .utility, attributes: .concurrent)
+
+    /// Runs blocking git work on the git queue and resumes the caller with its result.
+    static func perform<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
+        await withCheckedContinuation { continuation in
+            queue.async { continuation.resume(returning: work()) }
+        }
+    }
 
     struct Output {
         let status: Int32

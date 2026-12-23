@@ -255,6 +255,19 @@ struct GitRepoTests {
         #expect(try GitRepo.removalLeftovers(path: path).sorted() == ["build.log", "deep/dir/inner.txt", "notes.txt"])
     }
 
+    @Test func timerSnapshotKeepsOtherWorktreeCounts() throws {
+        let dir = try makeRepo()
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let path = try GitRepo.worktreeAdd(name: "counted", root: dir, mainPath: dir)
+        let full = try #require(GitRepo.snapshot(at: dir))
+        try "x\n".write(toFile: path + "/new.txt", atomically: true, encoding: .utf8)
+
+        let timer = try #require(GitRepo.snapshot(at: dir, countAllWorktrees: false, previous: full.worktrees))
+        #expect(timer.worktrees.first { $0.path == path }?.changes == 0)
+        let all = try #require(GitRepo.snapshot(at: dir))
+        #expect(all.worktrees.first { $0.path == path }?.changes == 1)
+    }
+
     @Test func unreadableConfigStopsGit() throws {
         let dir = try makeRepo()
         defer { try? FileManager.default.removeItem(atPath: dir) }
