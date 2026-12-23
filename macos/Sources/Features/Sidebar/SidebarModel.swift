@@ -94,6 +94,9 @@ final class SidebarModel: ObservableObject {
         guard !command.isEmpty, !Ghostty.Shell.containsControlCharacters(command),
               let view = inputSurface, let surface = view.surfaceModel else { return }
         surface.sendText(command)
+        // needsConfirmQuit is true whenever the shell is not known to be idle. Without shell
+        // integration it is always true, so the command is typed but not run. That is the
+        // safe default: the user presses Return themselves rather than running it blindly.
         if !view.needsConfirmQuit {
             surface.sendKeyEvent(Ghostty.Input.KeyEvent(key: .enter))
         }
@@ -104,6 +107,9 @@ final class SidebarModel: ObservableObject {
     func changeDirectory(to folder: String) {
         guard !Ghostty.Shell.containsControlCharacters(folder),
               let view = inputSurface, let surface = view.surfaceModel else { return }
+        // needsConfirmQuit is always true without shell integration, so cd opens a new tab there
+        // instead of typing into the existing one. This is the safe behaviour: a busy or unknown
+        // shell is never sent keystrokes.
         if view.needsConfirmQuit {
             newTab(folder: folder)
             return
