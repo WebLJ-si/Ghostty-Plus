@@ -21,7 +21,10 @@ struct SidebarView: View {
             ZStack { panel }
                 .frame(maxHeight: .infinity)
                 .clipped()
-            AgentDockView(monitor: .shared, maxHeight: height * 0.5)
+            // Hidden, the sidebar keeps width 0 in the tree, so the dock must not poll or animate.
+            if store.isVisible {
+                AgentDockView(monitor: .shared, maxHeight: height * 0.5)
+            }
         }
         .frame(width: width)
         .frame(maxHeight: .infinity)
@@ -112,7 +115,10 @@ private struct SidebarResizeHandle: View {
             .frame(maxHeight: .infinity)
             .contentShape(Rectangle())
             .onHover { inside in
-                if inside { pushCursor() } else { popCursor() }
+                if inside && store.isVisible { pushCursor() } else { popCursor() }
+            }
+            .onChange(of: store.isVisible) { visible in
+                if !visible { popCursor() }
             }
             .onDisappear(perform: popCursor)
             .gesture(

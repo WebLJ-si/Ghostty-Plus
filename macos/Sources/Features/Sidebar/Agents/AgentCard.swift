@@ -7,9 +7,10 @@ struct AgentCard: View {
     var side: CGFloat = 40
     var subagent = false
     var linked = false
+    /// The session whose detail popover is open. Owned by the dock so a re-layout cannot close it.
+    @Binding var selected: String?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var showDetail = false
     // One-shot flashes. Each is set without animation to its rest value, then animated in the next pass.
     @State private var glyphOn = false
     @State private var ringOn = false
@@ -18,11 +19,13 @@ struct AgentCard: View {
     @State private var bubble: CGFloat = 1
     @State private var pulse: CGFloat = 0
     @State private var linkOn = false
+    /// Last event this card has seen; events after it are new. Seeded on appear so old ones do not replay.
+    @State private var seenEventID: String?
 
     private var working: Bool { session.isWorking }
 
     var body: some View {
-        Button { showDetail = true } label: {
+        Button { selected = session.id } label: {
             Group {
                 switch style {
                 case .detailed: detailed
@@ -37,8 +40,12 @@ struct AgentCard: View {
         }
         .buttonStyle(.plain)
         .contentShape(Rectangle())
-        .popover(isPresented: $showDetail, arrowEdge: .trailing) { AgentDetailView(session: session) }
-        .onChange(of: session.events.last?.id) { _ in react() }
+        .popover(isPresented: Binding(
+            get: { selected == session.id },
+            set: { open in if !open && selected == session.id { selected = nil } }
+        ), arrowEdge: .trailing) { AgentDetailView(session: session) }
+        .onAppear { seenEventID = session.events.last?.id }
+        .onChange(of: session.events) { events in react(events) }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label)
         .accessibilityAddTraits(.isButton)
@@ -148,14 +155,21 @@ struct AgentCard: View {
 
     // MARK: - One-shot reactions to new events
 
-    private func react() {
-        guard let event = session.events.last else { return }
-        switch event.kind {
-        case .commit: commitFlash()
-        case .message:
+    /// Reacts once per kind to every event that arrived since the last one seen.
+    /// If the seen event was trimmed from the list, only the newest event counts as new.
+    private func react(_ events: [AgentEvent]) {
+        let fresh: ArraySlice<AgentEvent>
+        if let seen = seenEventID, let index = events.lastIndex(where: { $0.id == seen }) {
+            fresh = events[(index + 1)...]
+        } else {
+            fresh = events.suffix(1)
+        }
+        seenEventID = events.last?.id
+        let kinds = Set(fresh.map(\.kind))
+        if kinds.contains(.commit) { commitFlash() }
+        if kinds.contains(.message) {
             messageFlash()
             if linked { linkFlash() }
-        case .text, .tool: break
         }
     }
 
