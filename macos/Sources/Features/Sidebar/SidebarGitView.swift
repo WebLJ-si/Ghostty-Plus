@@ -325,9 +325,10 @@ struct SidebarGitView: View {
     private func letterColor(_ letter: String) -> Color {
         switch letter {
         case "?": return .secondary
-        case "A": return .green
+        // Green and orange come from the pin palette, whose light-mode variants keep 3:1 contrast.
+        case "A": return PinColor.green.tint
         case "D", "U": return .red
-        default: return .orange
+        default: return PinColor.orange.tint
         }
     }
 
