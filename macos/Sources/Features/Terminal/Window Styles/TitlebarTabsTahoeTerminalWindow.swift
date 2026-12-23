@@ -160,7 +160,7 @@ class TitlebarTabsTahoeTerminalWindow: TransparentTitlebarTerminalWindow, NSTool
 
         // View model updates must happen on their own ticks.
         DispatchQueue.main.async { [weak self] in
-            self?.viewModel.hasTabBar = true
+            self?.viewModel.hasTabBar = !SidebarStore.shared.isVisible
         }
 
         // Find our clip view
@@ -236,6 +236,12 @@ class TitlebarTabsTahoeTerminalWindow: TransparentTitlebarTerminalWindow, NSTool
                 self.setupTabBar()
             }
         }
+    }
+
+    // The title is hidden while the tab bar occupies the titlebar; show it again when we hide the bar.
+    override func tabBarVisibilityDidChange(_ shown: Bool) {
+        super.tabBarVisibilityDidChange(shown)
+        DispatchQueue.main.async { self.viewModel.hasTabBar = shown }
     }
 
     func removeTabBar() {

@@ -38,6 +38,9 @@ class TerminalWindow: NSWindow {
     /// Sets up our tab context menu
     private var tabMenuObserver: NSObjectProtocol?
 
+    /// Keeps the native tab bar in step with the sidebar, which lists our tabs instead.
+    private var sidebarObservation: AnyCancellable?
+
     /// Handles inline tab title editing for this host window.
     private(set) lazy var tabTitleEditor = TabTitleEditor(
         hostWindow: self,
@@ -94,6 +97,10 @@ class TerminalWindow: NSWindow {
             guard let self, let menu = n.object as? NSMenu else { return }
             self.configureTabContextMenuIfNeeded(menu)
         }
+
+        sidebarObservation = SidebarStore.shared.$isVisible
+            .dropFirst()
+            .sink { [weak self] _ in self?.scheduleTabBarVisibilitySync() }
 
         // This is required so that window restoration properly creates our tabs
         // again. I'm not sure why this is required. If you don't do this, then
@@ -200,6 +207,7 @@ class TerminalWindow: NSWindow {
 
     override func becomeKey() {
         super.becomeKey()
+        scheduleTabBarVisibilitySync()
         resetZoomTabButton.contentTintColor = .controlAccentColor
     }
 
@@ -219,6 +227,7 @@ class TerminalWindow: NSWindow {
         } else {
             tabBarDidDisappear()
         }
+        scheduleTabBarVisibilitySync()
         viewModel.isMainWindow = true
     }
 
@@ -261,6 +270,7 @@ class TerminalWindow: NSWindow {
         if isTabBar(childViewController) {
             childViewController.identifier = Self.tabBarIdentifier
             tabBarDidAppear()
+            scheduleTabBarVisibilitySync()
         }
     }
 
@@ -300,6 +310,29 @@ class TerminalWindow: NSWindow {
         // View controllers should be tagged with this as soon as possible to
         // increase our accuracy. We do this manually.
         return childViewController.identifier == Self.tabBarIdentifier
+    }
+
+    /// Called after the tab bar is shown or hidden by `syncTabBarVisibility`. Subclasses
+    /// that move the tab bar into the titlebar override this to update their title.
+    func tabBarVisibilityDidChange(_ shown: Bool) {}
+
+    /// The titlebar accessory that holds the native tab bar, if AppKit has attached one.
+    var tabBarAccessory: NSTitlebarAccessoryViewController? {
+        titlebarAccessoryViewControllers.first { isTabBar($0) }
+    }
+
+    /// Defers the sync so we never change the tab bar from inside an AppKit tab callback.
+    private func scheduleTabBarVisibilitySync() {
+        DispatchQueue.main.async { [weak self] in self?.syncTabBarVisibility() }
+    }
+
+    /// While the sidebar is visible the tab bar accessory is hidden. Hiding the accessory keeps
+    /// the tab group intact (tabbing, shortcuts, goto/move/close) and lets the content grow.
+    func syncTabBarVisibility() {
+        let hidden = SidebarStore.shared.isVisible
+        guard let accessory = tabBarAccessory else { return }
+        accessory.isHidden = hidden
+        tabBarVisibilityDidChange(!hidden)
     }
 
     private func tabBarDidAppear() {

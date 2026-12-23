@@ -246,6 +246,13 @@ class TitlebarTabsVenturaTerminalWindow: TerminalWindow {
 
     // MARK: - Titlebar Tabs
 
+    // The tab bar sits in a clip view pinned into the titlebar. Hide that too, otherwise its
+    // constraints keep reserving the space when the tab bar accessory is hidden.
+    override func tabBarVisibilityDidChange(_ shown: Bool) {
+        super.tabBarVisibilityDidChange(shown)
+        tabBarAccessory?.view.superview?.isHidden = !shown
+    }
+
     private var windowButtonsBackdrop: WindowButtonsBackdropView?
 
     private var windowDragHandle: WindowDragView?
