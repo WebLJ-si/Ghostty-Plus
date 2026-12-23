@@ -140,6 +140,52 @@ struct AgentProviderTests {
         #expect(provider.sessions(now: now).first?.events.first?.id == "q#0")
     }
 
+    /// A parent transcript whose current prompt was sent `promptAge` seconds ago.
+    private func claudePrompt(_ transcript: URL, promptAge: TimeInterval, now: Date) throws -> URL {
+        try write("{\"type\":\"user\",\"uuid\":\"u1\",\"timestamp\":\"\(iso(now - promptAge))\",\"message\":{\"role\":\"user\",\"content\":\"go\"}}\n",
+                  to: transcript)
+        return transcript.deletingLastPathComponent().appendingPathComponent("s1/subagents")
+    }
+
+    @Test func stoppedSubagentsFromEarlierTurnsAreHidden() throws {
+        let home = try makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let now = Date()
+        let transcript = try claudeSession(home: home, status: "idle", statusAt: now - 5, now: now)
+        let subagents = try claudePrompt(transcript, promptAge: 60, now: now)
+        try write(json(["description": "This turn", "finished": true]),
+                  to: subagents.appendingPathComponent("agent-new.meta.json"))
+        try write("{\"type\":\"assistant\",\"uuid\":\"n\",\"message\":{\"content\":[]}}\n",
+                  to: subagents.appendingPathComponent("agent-new.jsonl"), modified: now - 30)
+        try write(json(["description": "Last turn", "finished": true]),
+                  to: subagents.appendingPathComponent("agent-old.meta.json"))
+        try write("{\"type\":\"assistant\",\"uuid\":\"o\",\"message\":{\"content\":[]}}\n",
+                  to: subagents.appendingPathComponent("agent-old.jsonl"), modified: now - 120)
+
+        let sessions = ClaudeProvider(home: home).sessions(now: now)
+        #expect(sessions.map(\.id) == ["claude:s1", "claude:s1:agent-new"])
+        #expect(sessions.last?.isWorking == false)
+    }
+
+    @Test func stoppedSubagentsOlderThanTenMinutesAreHiddenEvenInALongTurn() throws {
+        let home = try makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let now = Date()
+        let transcript = try claudeSession(home: home, status: "idle", statusAt: now - 5, now: now)
+        let subagents = try claudePrompt(transcript, promptAge: 3600, now: now)
+        try write(json(["description": "Ten minutes and more", "finished": true]),
+                  to: subagents.appendingPathComponent("agent-a.meta.json"))
+        try write("{\"type\":\"assistant\",\"uuid\":\"a\",\"message\":{\"content\":[]}}\n",
+                  to: subagents.appendingPathComponent("agent-a.jsonl"), modified: now - 700)
+        try write(json(["description": "Recent", "finished": true]),
+                  to: subagents.appendingPathComponent("agent-b.meta.json"))
+        try write("{\"type\":\"assistant\",\"uuid\":\"b\",\"message\":{\"content\":[]}}\n",
+                  to: subagents.appendingPathComponent("agent-b.jsonl"), modified: now - 300)
+
+        let sessions = ClaudeProvider(home: home).sessions(now: now)
+        #expect(sessions.map(\.id) == ["claude:s1", "claude:s1:agent-b"])
+    }
+
     // MARK: Codex
 
     private func codexDay(home: URL, now: Date) -> URL {

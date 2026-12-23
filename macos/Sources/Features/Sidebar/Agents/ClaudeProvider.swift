@@ -5,10 +5,24 @@ import Foundation
 final class ClaudeProvider: AgentProvider {
     /// A subagent whose file has been quiet this long counts as stopped once its parent is idle.
     static let quietAfter: TimeInterval = 120
+    /// A stopped subagent older than this is not shown, whatever the parent's turn says.
+    static let staleAfter: TimeInterval = 10 * 60
     static let eventLimit = 12
 
+    struct Transcript {
+        let events: [AgentEvent]
+        /// When the parent's current prompt was sent, if it is inside the tail that was read.
+        let turnStart: Date?
+    }
+
+    struct SubagentMeta {
+        let finished: Bool
+        let description: String?
+    }
+
     private let home: URL
-    private let transcripts = AgentFileCache<[AgentEvent]>()
+    private let transcripts = AgentFileCache<Transcript>()
+    private let metas = AgentFileCache<SubagentMeta>()
 
     init(home: URL = FileManager.default.homeDirectoryForCurrentUser) {
         self.home = home
@@ -29,9 +43,13 @@ final class ClaudeProvider: AgentProvider {
             let groupID = "claude:\(sid)"
 
             let projectDir = projectDirectory(sessionID: sid)
-            let main = projectDir.flatMap { parsed($0.appendingPathComponent(sid + ".jsonl")) }
+            let main = projectDir.flatMap { dir -> (stat: AgentFiles.Stat, value: Transcript)? in
+                let file = dir.appendingPathComponent(sid + ".jsonl")
+                guard let stat = AgentFiles.stat(file) else { return nil }
+                return (stat, transcript(file, stat: stat))
+            }
             let subagents = subagentSessions(sid: sid, parentID: groupID, cwd: cwd, parentBusy: busy,
-                                             now: now, projectDir: projectDir)
+                                             turnStart: main?.value.turnStart, now: now, projectDir: projectDir)
             let groupWorking = busy || subagents.contains { $0.isWorking }
             let lastActivity = max(statusAt, main?.stat.modified ?? .distantPast,
                                    subagents.map(\.lastActivity).max() ?? .distantPast)
@@ -47,7 +65,7 @@ final class ClaudeProvider: AgentProvider {
                 startedAt: AgentFiles.date(info["startedAt"]) ?? statusAt,
                 finishedAt: busy ? nil : statusAt,
                 lastActivity: lastActivity,
-                events: Array((main?.events ?? []).suffix(Self.eventLimit))
+                events: Array((main?.value.events ?? []).suffix(Self.eventLimit))
             ))
             result += subagents
         }
@@ -55,7 +73,7 @@ final class ClaudeProvider: AgentProvider {
     }
 
     private func subagentSessions(sid: String, parentID: String, cwd: String?, parentBusy: Bool,
-                                  now: Date, projectDir: URL?) -> [AgentSession] {
+                                  turnStart: Date?, now: Date, projectDir: URL?) -> [AgentSession] {
         guard let projectDir else { return [] }
         let folder = projectDir.appendingPathComponent(sid).appendingPathComponent("subagents")
         let files = AgentFiles.children(of: folder)
@@ -63,30 +81,44 @@ final class ClaudeProvider: AgentProvider {
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
 
         return files.compactMap { file in
-            guard let run = parsed(file) else { return nil }
+            // Stat and meta come first: a stopped subagent from an earlier run is dropped without being parsed.
+            guard let stat = AgentFiles.stat(file) else { return nil }
             let name = file.deletingPathExtension().lastPathComponent
-            let meta = AgentFiles.readObject(folder.appendingPathComponent(name + ".meta.json"))
-            let finished = (meta?["finished"] as? Bool) ?? false
-            let quiet = now.timeIntervalSince(run.stat.modified) > Self.quietAfter
-            let stopped = finished || (quiet && !parentBusy)
+            let metaFile = folder.appendingPathComponent(name + ".meta.json")
+            let meta = metas.value(key: metaFile.path, stamp: AgentFiles.stat(metaFile)) {
+                let object = AgentFiles.readObject(metaFile)
+                return SubagentMeta(finished: object?["finished"] as? Bool ?? false,
+                                    description: object?["description"] as? String)
+            } ?? SubagentMeta(finished: false, description: nil)
+            let quiet = now.timeIntervalSince(stat.modified) > Self.quietAfter
+            let stopped = meta.finished || (quiet && !parentBusy)
+            if stopped, !Self.isCurrentRun(modified: stat.modified, turnStart: turnStart, now: now) { return nil }
+
             return AgentSession(
                 id: "\(parentID):\(name)",
                 tool: .claude,
-                title: AgentFiles.oneLine(meta?["description"] as? String) ?? "Subagent",
+                title: AgentFiles.oneLine(meta.description) ?? "Subagent",
                 cwd: cwd,
                 parentID: parentID,
-                startedAt: run.stat.created,
-                finishedAt: stopped ? run.stat.modified : nil,
-                lastActivity: run.stat.modified,
-                events: Array(run.events.suffix(Self.eventLimit))
+                startedAt: stat.created,
+                finishedAt: stopped ? stat.modified : nil,
+                lastActivity: stat.modified,
+                events: Array(transcript(file, stat: stat).events.suffix(Self.eventLimit))
             )
         }
     }
 
-    private func parsed(_ url: URL) -> (stat: AgentFiles.Stat, events: [AgentEvent])? {
-        guard let stat = AgentFiles.stat(url) else { return nil }
-        let events = transcripts.value(key: url.path, stamp: stat) { Self.events(in: AgentFiles.tailLines(url)) }
-        return (stat, events ?? [])
+    /// A stopped subagent belongs to the current run when it stopped after the parent's current prompt
+    /// and within `staleAfter`. An unknown prompt start (not in the tail read) leaves only the age limit.
+    static func isCurrentRun(modified: Date, turnStart: Date?, now: Date) -> Bool {
+        now.timeIntervalSince(modified) <= staleAfter && modified > (turnStart ?? .distantPast)
+    }
+
+    private func transcript(_ url: URL, stat: AgentFiles.Stat) -> Transcript {
+        transcripts.value(key: url.path, stamp: stat) {
+            let lines = AgentFiles.tailLines(url)
+            return Transcript(events: Self.events(in: lines), turnStart: Self.turnStart(in: lines))
+        } ?? Transcript(events: [], turnStart: nil)
     }
 
     /// The project folder holding the session's transcript or its subagent folder.
@@ -97,6 +129,23 @@ final class ClaudeProvider: AgentProvider {
             fm.fileExists(atPath: dir.appendingPathComponent(sessionID + ".jsonl").path)
                 || fm.fileExists(atPath: dir.appendingPathComponent(sessionID).path)
         }
+    }
+
+    /// Timestamp of the last user row that carries text (a prompt, not a tool result).
+    static func turnStart(in lines: [AgentFiles.Line]) -> Date? {
+        var start: Date?
+        for line in lines {
+            guard let row = AgentFiles.object(line.text), row["type"] as? String == "user",
+                  let message = row["message"] as? [String: Any] else { continue }
+            let isPrompt: Bool
+            if message["content"] is String {
+                isPrompt = true
+            } else {
+                isPrompt = (message["content"] as? [[String: Any]])?.contains { $0["type"] as? String == "text" } ?? false
+            }
+            if isPrompt, let date = AgentFiles.date(row["timestamp"]) { start = date }
+        }
+        return start
     }
 
     static func events(in lines: [AgentFiles.Line]) -> [AgentEvent] {
