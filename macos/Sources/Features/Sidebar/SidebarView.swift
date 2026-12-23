@@ -11,7 +11,11 @@ struct SidebarView: View {
         HStack(spacing: 0) {
             VStack(spacing: 0) {
                 Picker("Panel", selection: $store.panel) {
-                    ForEach(SidebarPanel.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    ForEach(SidebarPanel.allCases, id: \.self) { Image(systemName: $0.symbol)
+                        .accessibilityLabel($0.rawValue)
+                        .help($0.rawValue)
+                        .tag($0)
+                    }
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
@@ -19,7 +23,9 @@ struct SidebarView: View {
 
                 switch store.panel {
                 case .tabs: SidebarTabsView(model: model, store: store)
-                case .files: SidebarFilesView(model: model, store: store)
+                case .folders: SidebarFoldersView(model: model, store: store)
+                case .shortcuts: SidebarShortcutsView(model: model)
+                case .git: SidebarGitView(model: model)
                 }
             }
             .frame(width: Self.width)

@@ -8,7 +8,18 @@ struct PinnedCommand: Identifiable, Codable, Equatable {
 
 enum SidebarPanel: String, CaseIterable {
     case tabs = "Tabs"
-    case files = "Files"
+    case folders = "Folders"
+    case shortcuts = "Shortcuts"
+    case git = "Git"
+
+    var symbol: String {
+        switch self {
+        case .tabs: "square.on.square"
+        case .folders: "folder"
+        case .shortcuts: "bolt"
+        case .git: "arrow.triangle.branch"
+        }
+    }
 }
 
 /// App-wide sidebar state (shared by every window and tab), persisted in UserDefaults.
