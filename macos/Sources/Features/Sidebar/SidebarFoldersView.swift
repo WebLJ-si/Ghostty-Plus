@@ -154,25 +154,29 @@ private struct FolderRow: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Button { model.changeDirectory(to: path) } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "folder")
+            // A plain view, not a Button: a Button swallows the mouse-down, so .draggable never starts.
+            HStack(spacing: 8) {
+                Image(systemName: "folder")
+                    .foregroundStyle(.secondary)
+                    .frame(width: 16)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(name).lineLimit(1)
+                    Text(parent)
+                        .font(.caption)
                         .foregroundStyle(.secondary)
-                        .frame(width: 16)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(name).lineLimit(1)
-                        Text(parent)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    }
-                    Spacer(minLength: 0)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
                 }
-                .contentShape(Rectangle())
+                Spacer(minLength: 0)
             }
-            .buttonStyle(.plain)
+            .contentShape(Rectangle())
+            .onTapGesture { model.changeDirectory(to: path) }
             .help(missing ? "\(path) (no longer exists)" : path)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(name)
+            .accessibilityValue(parent)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction(.default) { model.changeDirectory(to: path) }
 
             HStack(spacing: 2) {
                 hoverButton(pinned ? "pin.fill" : "pin", pinned ? "Unpin" : "Pin", togglePin)

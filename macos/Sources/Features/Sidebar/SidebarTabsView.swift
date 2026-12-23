@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// "Tabs" panel: open tabs on top; one list of pinned commands and folders at the bottom.
 struct SidebarTabsView: View {
@@ -9,6 +10,7 @@ struct SidebarTabsView: View {
     @State private var showingNewPin = false
     @State private var editingPin: Pin?
     @State private var folderDropTargeted = false
+    @State private var endTargeted = false
     @Namespace private var selection
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -119,14 +121,18 @@ struct SidebarTabsView: View {
                         }
                         .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96)))
                     }
-                    // Dropping a pin here moves it to the end of the list.
-                    Color.clear
-                        .frame(height: 10)
-                        .dropDestination(for: String.self) { items, _ in
-                            guard let id = store.pinID(fromDrop: items) else { return false }
-                            store.move(id: id, to: store.pins.count)
-                            return true
+                    // Dropping a pin here moves it to the end of the list. The insertion line shows where.
+                    ZStack(alignment: .top) {
+                        Color.clear
+                        if endTargeted {
+                            Capsule().fill(Color.accentColor).frame(height: 2)
                         }
+                    }
+                    .frame(height: 24)
+                    .contentShape(Rectangle())
+                    .onDrop(of: [UTType.plainText], isTargeted: $endTargeted) { providers in
+                        store.acceptPinDrop(providers)
+                    }
                 }
                 .padding(.horizontal, 6)
                 .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.85), value: store.pins)

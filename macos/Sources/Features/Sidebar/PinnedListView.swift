@@ -1,19 +1,68 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 extension PinColor {
-    /// Adaptive system color for a pin's tint, so it reads in light and dark mode.
-    var tint: Color {
-        switch self {
-        case .red: Color(nsColor: .systemRed)
-        case .orange: Color(nsColor: .systemOrange)
-        case .yellow: Color(nsColor: .systemYellow)
-        case .green: Color(nsColor: .systemGreen)
-        case .teal: Color(nsColor: .systemTeal)
-        case .blue: Color(nsColor: .systemBlue)
-        case .pink: Color(nsColor: .systemPink)
-        case .gray: Color(nsColor: .systemGray)
+    /// Adaptive color for a pin's tint. Dark mode uses the system colors; light mode uses
+    /// darker variants where the system color is too pale to read on white (3:1 or better).
+    var tint: Color { Color(nsColor: nsTint) }
+
+    var nsTint: NSColor {
+        func adaptive(_ dark: NSColor, _ light: NSColor) -> NSColor {
+            NSColor(name: nil) { appearance in
+                appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
+            }
         }
+        switch self {
+        case .red: return .systemRed
+        case .orange: return adaptive(.systemOrange, NSColor(red: 0.80, green: 0.38, blue: 0, alpha: 1))
+        case .yellow: return adaptive(.systemYellow, NSColor(red: 0.62, green: 0.44, blue: 0, alpha: 1))
+        case .green: return adaptive(.systemGreen, NSColor(red: 0.14, green: 0.50, blue: 0.22, alpha: 1))
+        case .teal: return adaptive(.systemTeal, NSColor(red: 0.10, green: 0.48, blue: 0.56, alpha: 1))
+        case .blue: return .systemBlue
+        case .pink: return .systemPink
+        case .gray: return adaptive(.systemGray, NSColor(red: 0.42, green: 0.42, blue: 0.45, alpha: 1))
+        }
+    }
+
+    /// A solid, non-template swatch for menus, which would otherwise draw the symbol in the text color.
+    var swatch: NSImage {
+        NSImage(size: NSSize(width: 12, height: 12), flipped: false) { rect in
+            self.nsTint.setFill()
+            NSBezierPath(ovalIn: rect).fill()
+            return true
+        }
+    }
+}
+
+extension SidebarStore {
+    /// Moves a pin dragged within the list before `target`, or to the end when `target` is nil.
+    /// Providers load off the main thread, so the move runs on the next main-queue turn.
+    func acceptPinDrop(_ providers: [NSItemProvider], before target: Pin? = nil) -> Bool {
+        guard let provider = providers.first(where: { $0.canLoadObject(ofClass: String.self) }) else { return false }
+        _ = provider.loadObject(ofClass: String.self) { text, _ in
+            DispatchQueue.main.async {
+                guard let text, let id = self.pinID(fromDrop: [text]) else { return }
+                if let target {
+                    self.move(id: id, before: target.id)
+                } else {
+                    self.move(id: id, to: self.pins.count)
+                }
+            }
+        }
+        return true
+    }
+
+    /// Pins the Finder folders among `providers`. Files are ignored. Returns true if any were offered.
+    func acceptFolderDrop(_ providers: [NSItemProvider]) -> Bool {
+        let folders = providers.filter { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }
+        for provider in folders {
+            _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                guard let url else { return }
+                DispatchQueue.main.async { _ = self.pinDroppedFolders([url]) }
+            }
+        }
+        return !folders.isEmpty
     }
 }
 
@@ -27,10 +76,10 @@ struct PinRow: View {
 
     @State private var hovering = false
     @State private var insertionTargeted = false
+    @State private var editing = false
 
     var body: some View {
-        Button(action: activate) {
-            HStack(spacing: 6) {
+        HStack(spacing: 6) {
                 Image(systemName: pin.kind == .command ? "terminal" : "folder")
                     .foregroundStyle(pin.color.tint)
                     .frame(width: 16)
@@ -54,20 +103,22 @@ struct PinRow: View {
                 }
             }
             .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
+        // A plain HStack, not a Button: a Button swallows the mouse-down, so .draggable never starts.
+        .onTapGesture(perform: activate)
         .onHover { hovering = $0 }
         .help(pin.value)
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel(pin.name)
         .accessibilityHint(pin.kind == .command ? "Runs the command" : "Opens the folder")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction(.default, activate)
         .draggable(pin.id.uuidString)
-        .dropDestination(for: String.self) { items, _ in
-            guard let id = store.pinID(fromDrop: items), id != pin.id else { return false }
-            store.move(id: id, before: pin.id)
-            return true
-        } isTargeted: { insertionTargeted = $0 }
+        // A dragged pin moves before this row. A Finder folder dropped on the row pins it.
+        .onDrop(of: [UTType.fileURL, UTType.plainText], isTargeted: $insertionTargeted) { providers in
+            store.acceptFolderDrop(providers) || store.acceptPinDrop(providers, before: pin)
+        }
         .contextMenu {
-            Button("Edit…", action: onEdit)
+            Button("Edit…") { editing = true }
             Menu("Color") {
                 ForEach(PinColor.allCases, id: \.self) { color in
                     Button {
@@ -75,7 +126,7 @@ struct PinRow: View {
                         recolored.color = color
                         store.updatePin(recolored)
                     } label: {
-                        Label(color.title, systemImage: color == pin.color ? "checkmark" : "circle.fill")
+                        Label { Text(color.title) } icon: { Image(nsImage: color.swatch).renderingMode(.original) }
                     }
                 }
             }
@@ -89,6 +140,16 @@ struct PinRow: View {
                 .disabled(store.pins.last?.id == pin.id)
             Divider()
             Button("Remove", role: .destructive) { store.remove(id: pin.id) }
+        }
+        .popover(isPresented: $editing) {
+            PinEditorView(existing: pin, kind: pin.kind, defaultColor: pin.color) { updated in
+                store.updatePin(updated)
+                editing = false
+                model.focusTerminal()
+            } onClose: {
+                editing = false
+                model.focusTerminal()
+            }
         }
     }
 
