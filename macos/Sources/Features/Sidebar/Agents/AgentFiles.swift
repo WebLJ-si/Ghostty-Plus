@@ -1,0 +1,174 @@
+import Foundation
+
+/// Helpers shared by the agent providers. Session files can be large and are written while we read
+/// them, so reads stay bounded to the tail and malformed lines are skipped.
+enum AgentFiles {
+    /// Bytes read from the end of a transcript; the partial first line of a mid-file read is dropped.
+    static let tailBytes = 64 * 1024
+    static let maxTextLength = 200
+
+    struct Stat: Equatable {
+        let modified: Date
+        let created: Date
+        let size: Int
+    }
+
+    struct Line {
+        /// Byte offset in the file. Stable across polls, so it can serve as an event id.
+        let offset: Int
+        let text: String
+    }
+
+    static func stat(_ url: URL) -> Stat? {
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let modified = attrs[.modificationDate] as? Date,
+              let size = attrs[.size] as? NSNumber else { return nil }
+        return Stat(modified: modified, created: attrs[.creationDate] as? Date ?? modified, size: size.intValue)
+    }
+
+    /// Entries directly inside `dir`; empty when the folder is missing.
+    static func children(of dir: URL) -> [URL] {
+        (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
+    }
+
+    /// Complete lines from the last `tailBytes` of the file, oldest first.
+    static func tailLines(_ url: URL) -> [Line] {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return [] }
+        defer { try? handle.close() }
+        guard let end = try? handle.seekToEnd() else { return [] }
+        let start = end > UInt64(tailBytes) ? end - UInt64(tailBytes) : 0
+        guard (try? handle.seek(toOffset: start)) != nil, let data = try? handle.readToEnd() else { return [] }
+
+        var ranges: [Range<Int>] = []
+        var lineStart = 0
+        for index in data.indices where data[index] == 10 {
+            ranges.append(lineStart..<index)
+            lineStart = index + 1
+        }
+        ranges.append(lineStart..<data.count)
+        if start > 0, !ranges.isEmpty { ranges.removeFirst() }
+
+        let base = Int(start)
+        return ranges.compactMap { range in
+            range.isEmpty ? nil : Line(offset: base + range.lowerBound, text: String(decoding: data[range], as: UTF8.self))
+        }
+    }
+
+    /// First line of a file (session metadata is written first). Reads at most `limit` bytes.
+    static func firstLine(_ url: URL, limit: Int = 1 << 20) -> String? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        guard let data = try? handle.read(upToCount: limit) else { return nil }
+        let end = data.firstIndex(of: 10) ?? data.endIndex
+        return String(decoding: data[..<end], as: UTF8.self)
+    }
+
+    static func object(_ text: String) -> [String: Any]? {
+        guard let data = text.data(using: .utf8) else { return nil }
+        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+    }
+
+    static func readObject(_ url: URL) -> [String: Any]? {
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+    }
+
+    private static let isoFractional: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
+    private static let isoPlain: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter
+    }()
+
+    /// ISO 8601 text, or a Unix time in milliseconds or seconds (told apart by size).
+    static func date(_ value: Any?) -> Date? {
+        if let text = value as? String {
+            return isoFractional.date(from: text) ?? isoPlain.date(from: text)
+        }
+        guard let number = value as? NSNumber else { return nil }
+        let seconds = number.doubleValue
+        return Date(timeIntervalSince1970: seconds > 1e11 ? seconds / 1000 : seconds)
+    }
+
+    /// Single line, trimmed, at most `maxTextLength` characters. Nil when nothing is left.
+    static func oneLine(_ text: String?) -> String? {
+        guard let text else { return nil }
+        let flat = text.split(whereSeparator: \.isNewline).joined(separator: " ")
+            .trimmingCharacters(in: .whitespaces)
+        guard !flat.isEmpty else { return nil }
+        return flat.count <= maxTextLength ? flat : String(flat.prefix(maxTextLength - 1)) + "…"
+    }
+
+    /// First non-empty string among `keys`.
+    static func firstString(_ dict: [String: Any], _ keys: [String]) -> String? {
+        for key in keys {
+            if let text = oneLine(dict[key] as? String) { return text }
+        }
+        return nil
+    }
+
+    /// One event, or nil when there is no text. Text is "label: detail", whichever parts exist.
+    static func event(id: String, kind: AgentEvent.Kind, label: String, detail: String, date: Date) -> AgentEvent? {
+        let text = label.isEmpty ? detail : detail.isEmpty ? label : "\(label): \(detail)"
+        guard let clipped = oneLine(text) else { return nil }
+        return AgentEvent(id: id, kind: kind, text: clipped, date: date)
+    }
+
+    /// True when a shell command runs `git commit`.
+    static func isCommit(_ command: String) -> Bool {
+        command.range(of: #"\bgit\s+commit\b"#, options: .regularExpression) != nil
+    }
+
+    static func folderName(_ path: String?) -> String? {
+        guard let path, !path.isEmpty else { return nil }
+        return URL(fileURLWithPath: path).lastPathComponent
+    }
+
+    /// True when the process exists (EPERM means it exists but belongs to someone else).
+    static func isAlive(_ pid: Int) -> Bool {
+        guard pid > 0, pid <= Int(Int32.max) else { return false }
+        return kill(pid_t(pid), 0) == 0 || errno == EPERM
+    }
+}
+
+/// Parsed results per file. An entry is reused while its stat is unchanged, and dropped once a poll
+/// stops asking for it. Pass a nil stamp for data that never changes.
+final class AgentFileCache<Value> {
+    private struct Entry {
+        let stamp: AgentFiles.Stat?
+        let value: Value
+        var generation: Int
+    }
+
+    private var entries: [String: Entry] = [:]
+    private var generation = 0
+    private let lock = NSLock()
+
+    func value(key: String, stamp: AgentFiles.Stat?, parse: () -> Value?) -> Value? {
+        lock.lock()
+        defer { lock.unlock() }
+        if var entry = entries[key], entry.stamp == stamp {
+            entry.generation = generation
+            entries[key] = entry
+            return entry.value
+        }
+        guard let value = parse() else {
+            entries[key] = nil
+            return nil
+        }
+        entries[key] = Entry(stamp: stamp, value: value, generation: generation)
+        return value
+    }
+
+    /// Call once at the end of every poll.
+    func endPoll() {
+        lock.lock()
+        defer { lock.unlock() }
+        entries = entries.filter { $0.value.generation == generation }
+        generation += 1
+    }
+}

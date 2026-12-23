@@ -1,0 +1,284 @@
+import Foundation
+import SQLite3
+import Testing
+@testable import Ghostty
+
+/// Fixtures are invented and written into a temp home, one per test.
+struct AgentProviderTests {
+    private func makeHome() throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("agent-tests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+
+    private func write(_ text: String, to url: URL, modified: Date? = nil) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try text.write(to: url, atomically: true, encoding: .utf8)
+        if let modified {
+            try FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: url.path)
+        }
+    }
+
+    private func json(_ object: [String: Any]) -> String {
+        String(decoding: try! JSONSerialization.data(withJSONObject: object), as: UTF8.self)
+    }
+
+    private func iso(_ date: Date) -> String { ISO8601DateFormatter().string(from: date) }
+
+    private func ms(_ date: Date) -> Int { Int(date.timeIntervalSince1970 * 1000) }
+
+    // MARK: Claude Code
+
+    private func claudeSession(home: URL, pid: Int = Int(getpid()), sessionID: String = "s1",
+                               status: String, statusAt: Date, now: Date) throws -> URL {
+        let file = home.appendingPathComponent(".claude/sessions/\(pid).json")
+        try write(json([
+            "pid": pid, "sessionId": sessionID, "cwd": "/work/demo", "startedAt": ms(now - 600),
+            "status": status, "statusUpdatedAt": ms(statusAt), "name": "Refactor parser",
+        ]), to: file)
+        return home.appendingPathComponent(".claude/projects/-work-demo/\(sessionID).jsonl")
+    }
+
+    @Test func busyClaudeSessionReportsTextAndCommit() throws {
+        let home = try makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let now = Date()
+        let transcript = try claudeSession(home: home, status: "busy", statusAt: now - 5, now: now)
+        try write("""
+        {"type":"user","uuid":"u0","timestamp":"\(iso(now))","message":{"role":"user","content":"hi"}}
+        not json at all
+        {"type":"assistant","uuid":"a1","timestamp":"\(iso(now))","message":{"content":[{"type":"text","text":"Looking at it"},{"type":"tool_use","name":"Bash","input":{"command":"git commit -m fix","description":"Commit the parser fix"}}]}}
+        """, to: transcript)
+
+        let sessions = ClaudeProvider(home: home).sessions(now: now)
+        #expect(sessions.count == 1)
+        let session = try #require(sessions.first)
+        #expect(session.tool == .claude)
+        #expect(session.isWorking)
+        #expect(session.title == "Refactor parser")
+        #expect(session.cwd == "/work/demo")
+        #expect(session.events.map(\.kind) == [.text, .commit])
+        #expect(session.events.map(\.id) == ["a1#0", "a1#1"])
+        #expect(session.events[1].text == "Commit: Commit the parser fix")
+    }
+
+    @Test func idleClaudeSessionWithoutWorkingSubagentsIsHidden() throws {
+        let home = try makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let now = Date()
+        _ = try claudeSession(home: home, status: "idle", statusAt: now - 600, now: now)
+        #expect(ClaudeProvider(home: home).sessions(now: now).isEmpty)
+    }
+
+    @Test func justStoppedClaudeSessionLingers() throws {
+        let home = try makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let now = Date()
+        _ = try claudeSession(home: home, status: "idle", statusAt: now - 10, now: now)
+        let sessions = ClaudeProvider(home: home).sessions(now: now)
+        #expect(sessions.count == 1)
+        #expect(sessions.first?.isWorking == false)
+        #expect(abs((sessions.first?.finishedAt ?? .distantPast).timeIntervalSince(now - 10)) < 0.01)
+    }
+
+    @Test func deadProcessIsIgnored() throws {
+        let home = try makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let now = Date()
+        _ = try claudeSession(home: home, pid: 2_147_483_646, status: "busy", statusAt: now, now: now)
+        #expect(ClaudeProvider(home: home).sessions(now: now).isEmpty)
+    }
+
+    @Test func subagentsFollowTheirParent() throws {
+        let home = try makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let now = Date()
+        let transcript = try claudeSession(home: home, status: "busy", statusAt: now, now: now)
+        let subagents = transcript.deletingLastPathComponent().appendingPathComponent("s1/subagents")
+        try write(json(["description": "Run the tests", "finished": false]),
+                  to: subagents.appendingPathComponent("agent-a.meta.json"))
+        try write("{\"type\":\"assistant\",\"uuid\":\"x\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"Running\"}]}}\n",
+                  to: subagents.appendingPathComponent("agent-a.jsonl"))
+        try write(json(["description": "Old review", "finished": true]),
+                  to: subagents.appendingPathComponent("agent-b.meta.json"))
+        try write("{\"type\":\"assistant\",\"uuid\":\"y\",\"message\":{\"content\":[]}}\n",
+                  to: subagents.appendingPathComponent("agent-b.jsonl"))
+
+        let sessions = ClaudeProvider(home: home).sessions(now: now)
+        #expect(sessions.map(\.id) == ["claude:s1", "claude:s1:agent-a", "claude:s1:agent-b"])
+        #expect(sessions[1].parentID == "claude:s1")
+        #expect(sessions[1].title == "Run the tests")
+        #expect(sessions[1].isWorking)
+        #expect(sessions[2].isWorking == false)
+    }
+
+    @Test func quietSubagentUnderIdleParentIsStoppedAndGroupVanishes() throws {
+        let home = try makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let now = Date()
+        let transcript = try claudeSession(home: home, status: "idle", statusAt: now - 900, now: now)
+        let old = now - 400
+        let subagent = transcript.deletingLastPathComponent().appendingPathComponent("s1/subagents/agent-c.jsonl")
+        try write("{\"type\":\"assistant\",\"uuid\":\"z\",\"message\":{\"content\":[]}}\n", to: subagent, modified: old)
+        try write(json(["description": "Quiet"]),
+                  to: subagent.deletingPathExtension().appendingPathExtension("meta.json"))
+        #expect(ClaudeProvider(home: home).sessions(now: now).isEmpty)
+    }
+
+    @Test func transcriptChangesAreReadAgain() throws {
+        let home = try makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let now = Date()
+        let transcript = try claudeSession(home: home, status: "busy", statusAt: now, now: now)
+        try write("{\"type\":\"assistant\",\"uuid\":\"p\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"one\"}]}}\n",
+                  to: transcript)
+        let provider = ClaudeProvider(home: home)
+        #expect(provider.sessions(now: now).first?.events.count == 1)
+        try write("{\"type\":\"assistant\",\"uuid\":\"q\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"second\"}]}}\n",
+                  to: transcript)
+        #expect(provider.sessions(now: now).first?.events.count == 1)
+        #expect(provider.sessions(now: now).first?.events.first?.id == "q#0")
+    }
+
+    // MARK: Codex
+
+    private func codexDay(home: URL, now: Date) -> URL {
+        let parts = Calendar.current.dateComponents([.year, .month, .day], from: now)
+        let path = String(format: ".codex/sessions/%04ld/%02ld/%02ld", parts.year!, parts.month!, parts.day!)
+        return home.appendingPathComponent(path)
+    }
+
+    private func codexRollout(home: URL, now: Date, lines: [String], modified: Date) throws {
+        let meta = json(["timestamp": iso(now), "type": "session_meta",
+                         "payload": ["id": "c1", "cwd": "/work/app", "thread_source": "user"]])
+        let file = codexDay(home: home, now: now).appendingPathComponent("rollout-2026-test-c1.jsonl")
+        try write(([meta] + lines).joined(separator: "\n") + "\n", to: file, modified: modified)
+    }
+
+    @Test func openCodexTurnIsWorking() throws {
+        let home = try makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let now = Date()
+        let started = Int(now.timeIntervalSince1970) - 30
+        try codexRollout(home: home, now: now, lines: [
+            json(["timestamp": iso(now), "type": "event_msg",
+                  "payload": ["type": "task_started", "started_at": started]]),
+            json(["timestamp": iso(now), "type": "response_item",
+                  "payload": ["type": "function_call", "name": "exec_command",
+                              "arguments": json(["cmd": "git commit -m wip"])]]),
+        ], modified: now)
+        let sessions = CodexProvider(home: home).sessions(now: now)
+        let session = try #require(sessions.first)
+        #expect(sessions.count == 1)
+        #expect(session.id == "codex:c1")
+        #expect(session.isWorking)
+        #expect(session.title == "app")
+        #expect(session.startedAt == Date(timeIntervalSince1970: TimeInterval(started)))
+        #expect(session.events.map(\.kind) == [.commit])
+    }
+
+    @Test func completedCodexTurnLingersThenVanishes() throws {
+        let home = try makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let now = Date()
+        try codexRollout(home: home, now: now, lines: [
+            json(["type": "event_msg", "payload": ["type": "task_started", "started_at": 1]]),
+            json(["type": "event_msg", "payload": ["type": "task_complete", "started_at": 1]]),
+        ], modified: now - 10)
+        let lingering = CodexProvider(home: home).sessions(now: now)
+        #expect(lingering.count == 1)
+        #expect(lingering.first?.isWorking == false)
+
+        let later = CodexProvider(home: home).sessions(now: now + 60)
+        #expect(later.isEmpty)
+    }
+
+    // MARK: Antigravity
+
+    private func antigravityTranscript(home: URL, id: String, lines: [String], modified: Date) throws {
+        let file = home.appendingPathComponent(".gemini/antigravity/brain/\(id)/.system_generated/logs/transcript.jsonl")
+        try write(lines.joined(separator: "\n") + "\n", to: file, modified: modified)
+    }
+
+    private func summaryDatabase(home: URL, rows: [(id: String, title: String, workspace: String)]) throws {
+        let dir = home.appendingPathComponent(".gemini/antigravity-cli")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        var db: OpaquePointer?
+        #expect(sqlite3_open(dir.appendingPathComponent("conversation_summaries.db").path, &db) == SQLITE_OK)
+        defer { sqlite3_close(db) }
+        sqlite3_exec(db, "CREATE TABLE conversation_summaries (conversation_id TEXT, title TEXT, workspace_uris TEXT, parent_conversation_id TEXT)", nil, nil, nil)
+        for row in rows {
+            sqlite3_exec(db, "INSERT INTO conversation_summaries VALUES ('\(row.id)', '\(row.title)', '[\"\(row.workspace)\"]', NULL)", nil, nil, nil)
+        }
+    }
+
+    @Test func runningAntigravityConversationShowsTitleFolderAndCommit() throws {
+        let home = try makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let now = Date()
+        let step = "{\"step_index\":1,\"type\":\"PLANNER_RESPONSE\",\"status\":\"DONE\",\"created_at\":\"\(iso(now))\",\"content\":\"Fixing it\",\"tool_calls\":[{\"name\":\"run_command\",\"args\":{\"CommandLine\":\"git commit -am fix\",\"toolSummary\":\"Commit the fix\"}}]}"
+        try antigravityTranscript(home: home, id: "conv-1", lines: [step], modified: now)
+        try summaryDatabase(home: home, rows: [(id: "conv-1", title: "Fix build", workspace: "file:///work/site")])
+
+        let session = try #require(AntigravityProvider(home: home).sessions(now: now).first)
+        #expect(session.id == "antigravity:conv-1")
+        #expect(session.isWorking)
+        #expect(session.title == "Fix build")
+        #expect(session.cwd == "/work/site")
+        #expect(session.events.map(\.kind) == [.text, .commit])
+        #expect(session.events[1].text == "Commit: Commit the fix")
+    }
+
+    @Test func finishedAntigravityConversationIsHiddenAfterLinger() throws {
+        let home = try makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let now = Date()
+        let done = "{\"step_index\":1,\"type\":\"GENERIC\",\"status\":\"DONE\",\"created_at\":\"\(iso(now))\",\"content\":\"ok\"}"
+        try antigravityTranscript(home: home, id: "conv-2", lines: [done], modified: now - 200)
+        #expect(AntigravityProvider(home: home).sessions(now: now).isEmpty)
+    }
+
+    @Test func unfinishedStepKeepsAntigravityConversationWorkingForFiveMinutes() throws {
+        let home = try makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let now = Date()
+        let running = "{\"step_index\":4,\"type\":\"GENERIC\",\"status\":\"RUNNING\",\"created_at\":\"\(iso(now))\",\"content\":\"...\"}"
+        try antigravityTranscript(home: home, id: "conv-3", lines: [running], modified: now - 120)
+        let session = try #require(AntigravityProvider(home: home).sessions(now: now).first)
+        #expect(session.isWorking)
+    }
+
+    // MARK: Shared helpers and monitor
+
+    @Test func tailReadStartsAtACompleteLine() throws {
+        let home = try makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let file = home.appendingPathComponent("big.jsonl")
+        let text = (0..<8000).map { "{\"n\":\($0)}" }.joined(separator: "\n") + "\n"
+        try write(text, to: file)
+        let lines = AgentFiles.tailLines(file)
+        #expect(lines.count > 0)
+        #expect(lines.count < 8000)
+        #expect(AgentFiles.object(lines[0].text) != nil)
+        #expect(AgentFiles.object(lines.last!.text)?["n"] as? Int == 7999)
+        #expect(lines[0].offset > 0)
+    }
+
+    @Test func missingToolFoldersGiveNothing() throws {
+        let home = try makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let now = Date()
+        #expect(ClaudeProvider(home: home).sessions(now: now).isEmpty)
+        #expect(CodexProvider(home: home).sessions(now: now).isEmpty)
+        #expect(AntigravityProvider(home: home).sessions(now: now).isEmpty)
+    }
+
+    @Test func parentsComeBeforeSubagents() {
+        func session(_ id: String, parent: String? = nil) -> AgentSession {
+            AgentSession(id: id, tool: .claude, title: id, cwd: nil, parentID: parent, startedAt: Date(),
+                         finishedAt: nil, lastActivity: Date(), events: [])
+        }
+        let ordered = AgentMonitor.ordered([session("child", parent: "parent"), session("other"), session("parent")])
+        #expect(ordered.map(\.id) == ["other", "parent", "child"])
+    }
+}
