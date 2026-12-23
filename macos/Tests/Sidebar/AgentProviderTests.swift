@@ -186,6 +186,46 @@ struct AgentProviderTests {
         #expect(sessions.map(\.id) == ["claude:s1", "claude:s1:agent-b"])
     }
 
+    @Test func killedSubagentUnderBusyParentStopsOnceItsResultArrives() throws {
+        let home = try makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let now = Date()
+        let transcript = try claudeSession(home: home, status: "busy", statusAt: now, now: now)
+        try write("""
+        {"type":"user","uuid":"u1","timestamp":"\(iso(now - 60))","message":{"role":"user","content":"go"}}
+        {"type":"user","uuid":"r1","timestamp":"\(iso(now - 20))","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_done","content":"ok"}]}}
+        """, to: transcript)
+        let subagents = transcript.deletingLastPathComponent().appendingPathComponent("s1/subagents")
+        try write(json(["description": "Returned", "toolUseId": "toolu_done"]),
+                  to: subagents.appendingPathComponent("agent-r.meta.json"))
+        try write("{\"type\":\"assistant\",\"uuid\":\"r\",\"message\":{\"content\":[]}}\n",
+                  to: subagents.appendingPathComponent("agent-r.jsonl"), modified: now - 20)
+
+        let session = try #require(ClaudeProvider(home: home).sessions(now: now).first { $0.id == "claude:s1:agent-r" })
+        #expect(session.isWorking == false)
+        #expect(session.finishedAt != nil)
+    }
+
+    @Test func silentSubagentUnderBusyParentStopsAfterTenMinutes() throws {
+        let home = try makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let now = Date()
+        let transcript = try claudeSession(home: home, status: "busy", statusAt: now, now: now)
+        let subagents = transcript.deletingLastPathComponent().appendingPathComponent("s1/subagents")
+        try write(json(["description": "Still going", "toolUseId": "toolu_live"]),
+                  to: subagents.appendingPathComponent("agent-live.meta.json"))
+        try write("{\"type\":\"assistant\",\"uuid\":\"l\",\"message\":{\"content\":[]}}\n",
+                  to: subagents.appendingPathComponent("agent-live.jsonl"), modified: now - 300)
+        try write(json(["description": "Killed", "toolUseId": "toolu_dead"]),
+                  to: subagents.appendingPathComponent("agent-dead.meta.json"))
+        try write("{\"type\":\"assistant\",\"uuid\":\"d\",\"message\":{\"content\":[]}}\n",
+                  to: subagents.appendingPathComponent("agent-dead.jsonl"), modified: now - 700)
+
+        let sessions = ClaudeProvider(home: home).sessions(now: now)
+        #expect(sessions.map(\.id) == ["claude:s1", "claude:s1:agent-live"])
+        #expect(sessions.last?.isWorking == true)
+    }
+
     // MARK: Codex
 
     private func codexDay(home: URL, now: Date) -> URL {

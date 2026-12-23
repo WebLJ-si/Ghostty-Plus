@@ -13,11 +13,14 @@ final class ClaudeProvider: AgentProvider {
         let events: [AgentEvent]
         /// When the parent's current prompt was sent, if it is inside the tail that was read.
         let turnStart: Date?
+        /// tool_use ids that already have a tool_result in the tail: those subagents have returned.
+        let resultIDs: Set<String>
     }
 
     struct SubagentMeta {
         let finished: Bool
         let description: String?
+        let toolUseId: String?
     }
 
     private let home: URL
@@ -49,7 +52,8 @@ final class ClaudeProvider: AgentProvider {
                 return (stat, transcript(file, stat: stat))
             }
             let subagents = subagentSessions(sid: sid, parentID: groupID, cwd: cwd, parentBusy: busy,
-                                             turnStart: main?.value.turnStart, now: now, projectDir: projectDir)
+                                             turnStart: main?.value.turnStart, returnedIDs: main?.value.resultIDs ?? [],
+                                             now: now, projectDir: projectDir)
             let groupWorking = busy || subagents.contains { $0.isWorking }
             let lastActivity = max(statusAt, main?.stat.modified ?? .distantPast,
                                    subagents.map(\.lastActivity).max() ?? .distantPast)
@@ -73,7 +77,7 @@ final class ClaudeProvider: AgentProvider {
     }
 
     private func subagentSessions(sid: String, parentID: String, cwd: String?, parentBusy: Bool,
-                                  turnStart: Date?, now: Date, projectDir: URL?) -> [AgentSession] {
+                                  turnStart: Date?, returnedIDs: Set<String>, now: Date, projectDir: URL?) -> [AgentSession] {
         guard let projectDir else { return [] }
         let folder = projectDir.appendingPathComponent(sid).appendingPathComponent("subagents")
         let files = AgentFiles.children(of: folder)
@@ -88,10 +92,14 @@ final class ClaudeProvider: AgentProvider {
             let meta = metas.value(key: metaFile.path, stamp: AgentFiles.stat(metaFile)) {
                 let object = AgentFiles.readObject(metaFile)
                 return SubagentMeta(finished: object?["finished"] as? Bool ?? false,
-                                    description: object?["description"] as? String)
-            } ?? SubagentMeta(finished: false, description: nil)
+                                    description: object?["description"] as? String,
+                                    toolUseId: object?["toolUseId"] as? String)
+            } ?? SubagentMeta(finished: false, description: nil, toolUseId: nil)
             let quiet = now.timeIntervalSince(stat.modified) > Self.quietAfter
-            let stopped = meta.finished || (quiet && !parentBusy)
+            // A killed subagent writes nothing more: it stops after staleAfter, or once its parent has its result.
+            let returned = meta.toolUseId.map { returnedIDs.contains($0) } ?? false
+            let stopped = meta.finished || (quiet && !parentBusy) || returned
+                || now.timeIntervalSince(stat.modified) > Self.staleAfter
             if stopped, !Self.isCurrentRun(modified: stat.modified, turnStart: turnStart, now: now) { return nil }
 
             return AgentSession(
@@ -117,8 +125,9 @@ final class ClaudeProvider: AgentProvider {
     private func transcript(_ url: URL, stat: AgentFiles.Stat) -> Transcript {
         transcripts.value(key: url.path, stamp: stat) {
             let lines = AgentFiles.tailLines(url)
-            return Transcript(events: Self.events(in: lines), turnStart: Self.turnStart(in: lines))
-        } ?? Transcript(events: [], turnStart: nil)
+            return Transcript(events: Self.events(in: lines), turnStart: Self.turnStart(in: lines),
+                              resultIDs: Self.resultIDs(in: lines))
+        } ?? Transcript(events: [], turnStart: nil, resultIDs: [])
     }
 
     /// The project folder holding the session's transcript or its subagent folder.
@@ -129,6 +138,18 @@ final class ClaudeProvider: AgentProvider {
             fm.fileExists(atPath: dir.appendingPathComponent(sessionID + ".jsonl").path)
                 || fm.fileExists(atPath: dir.appendingPathComponent(sessionID).path)
         }
+    }
+
+    static func resultIDs(in lines: [AgentFiles.Line]) -> Set<String> {
+        var ids = Set<String>()
+        for line in lines {
+            guard let row = AgentFiles.object(line.text), row["type"] as? String == "user",
+                  let blocks = (row["message"] as? [String: Any])?["content"] as? [[String: Any]] else { continue }
+            for block in blocks where block["type"] as? String == "tool_result" {
+                if let id = block["tool_use_id"] as? String { ids.insert(id) }
+            }
+        }
+        return ids
     }
 
     /// Timestamp of the last user row that carries text (a prompt, not a tool result).
