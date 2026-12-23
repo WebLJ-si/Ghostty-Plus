@@ -9,6 +9,8 @@ final class AntigravityProvider: AgentProvider {
     /// Older than this, a conversation whose last step is not DONE is no longer looked at.
     static let staleWindow: TimeInterval = 5 * 60
     static let eventLimit = 12
+    /// Statuses that end a conversation; they show grey instead of working.
+    static let terminalStatuses: Set<String> = ["DONE", "ERROR", "CANCELED"]
 
     struct Run {
         let events: [AgentEvent]
@@ -49,14 +51,23 @@ final class AntigravityProvider: AgentProvider {
 
         let rows = summaryRows()
         let included = Set(found.map(\.id))
+        // Written within activeWindow: working, whatever the status (DONE is written after every step).
+        // After that, working only while the last status is not terminal. The stop time is activeWindow after the last write.
+        let states = found.map { item -> Date? in
+            if now.timeIntervalSince(item.stat.modified) < Self.activeWindow { return nil }
+            if let status = item.run.lastStatus, !Self.terminalStatuses.contains(status) { return nil }
+            return item.stat.modified.addingTimeInterval(Self.activeWindow)
+        }
+        let workingIDs = Set(zip(found, states).filter { $0.1 == nil }.map { $0.0.id })
         var result: [AgentSession] = []
-        for (id, stat, run) in found {
-            let age = now.timeIntervalSince(stat.modified)
-            let working = age < Self.activeWindow || (run.lastStatus != nil && run.lastStatus != "DONE")
-            guard working || age < AgentMonitor.lingerAfterStop else { continue }
+        for ((id, stat, run), stopped) in zip(found, states) {
             let row = rows[id]
-            let cwd = row?.workspace
             let parent = row?.parentID.flatMap { included.contains($0) ? "antigravity:\($0)" : nil }
+            // A stopped conversation lingers, and a stopped child stays while its parent is still working.
+            let lingering = stopped.map { now.timeIntervalSince($0) < AgentMonitor.lingerAfterStop } ?? true
+            let parentWorking = row?.parentID.map { workingIDs.contains($0) } ?? false
+            guard workingIDs.contains(id) || lingering || parentWorking else { continue }
+            let cwd = row?.workspace
             result.append(AgentSession(
                 id: "antigravity:\(id)",
                 tool: .antigravity,
@@ -64,7 +75,7 @@ final class AntigravityProvider: AgentProvider {
                 cwd: cwd,
                 parentID: parent,
                 startedAt: stat.created,
-                finishedAt: working ? nil : stat.modified,
+                finishedAt: stopped,
                 lastActivity: stat.modified,
                 events: Array(run.events.suffix(Self.eventLimit))
             ))

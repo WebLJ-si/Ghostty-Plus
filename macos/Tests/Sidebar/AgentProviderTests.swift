@@ -326,7 +326,8 @@ struct AgentProviderTests {
         try write(lines.joined(separator: "\n") + "\n", to: file, modified: modified)
     }
 
-    private func summaryDatabase(home: URL, rows: [(id: String, title: String, workspace: String)]) throws {
+    private func summaryDatabase(home: URL, rows: [(id: String, title: String, workspace: String)],
+                                 parents: [String: String] = [:]) throws {
         let dir = home.appendingPathComponent(".gemini/antigravity-cli")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         var db: OpaquePointer?
@@ -334,7 +335,8 @@ struct AgentProviderTests {
         defer { sqlite3_close(db) }
         sqlite3_exec(db, "CREATE TABLE conversation_summaries (conversation_id TEXT, title TEXT, workspace_uris TEXT, parent_conversation_id TEXT)", nil, nil, nil)
         for row in rows {
-            sqlite3_exec(db, "INSERT INTO conversation_summaries VALUES ('\(row.id)', '\(row.title)', '[\"\(row.workspace)\"]', NULL)", nil, nil, nil)
+            let parent = parents[row.id].map { "'\($0)'" } ?? "NULL"
+            sqlite3_exec(db, "INSERT INTO conversation_summaries VALUES ('\(row.id)', '\(row.title)', '[\"\(row.workspace)\"]', \(parent))", nil, nil, nil)
         }
     }
 
@@ -362,6 +364,47 @@ struct AgentProviderTests {
         let done = "{\"step_index\":1,\"type\":\"GENERIC\",\"status\":\"DONE\",\"created_at\":\"\(iso(now))\",\"content\":\"ok\"}"
         try antigravityTranscript(home: home, id: "conv-2", lines: [done], modified: now - 200)
         #expect(AntigravityProvider(home: home).sessions(now: now).isEmpty)
+    }
+
+    @Test func stoppedAntigravityConversationsGreyOutAndLinger() throws {
+        let home = try makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let now = Date()
+        func step(_ status: String) -> String {
+            "{\"step_index\":1,\"type\":\"GENERIC\",\"status\":\"\(status)\",\"created_at\":\"\(iso(now))\",\"content\":\"end\"}"
+        }
+        try antigravityTranscript(home: home, id: "done", lines: [step("DONE")], modified: now - 70)
+        try antigravityTranscript(home: home, id: "failed", lines: [step("ERROR")], modified: now - 70)
+        try antigravityTranscript(home: home, id: "cancelled", lines: [step("CANCELED")], modified: now - 70)
+        // No status: it stopped 60 s after its last write, so it lingers from then.
+        try antigravityTranscript(home: home, id: "silent", lines: [
+            "{\"step_index\":2,\"type\":\"GENERIC\",\"created_at\":\"\(iso(now))\",\"content\":\"...\"}",
+        ], modified: now - 70)
+        let sessions = AntigravityProvider(home: home).sessions(now: now)
+        #expect(Set(sessions.map(\.id)) == ["antigravity:done", "antigravity:failed", "antigravity:cancelled", "antigravity:silent"])
+        #expect(sessions.allSatisfy { !$0.isWorking })
+        #expect(abs((sessions.first { $0.id == "antigravity:silent" }?.finishedAt ?? .distantPast).timeIntervalSince(now - 10)) < 0.01)
+    }
+
+    @Test func stoppedChildStaysWhileItsParentWorks() throws {
+        let home = try makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let now = Date()
+        let done = "{\"step_index\":1,\"type\":\"GENERIC\",\"status\":\"DONE\",\"created_at\":\"\(iso(now))\",\"content\":\"ok\"}"
+        let running = "{\"step_index\":1,\"type\":\"GENERIC\",\"status\":\"RUNNING\",\"created_at\":\"\(iso(now))\",\"content\":\"...\"}"
+        try antigravityTranscript(home: home, id: "boss", lines: [running], modified: now)
+        try antigravityTranscript(home: home, id: "helper", lines: [done], modified: now - 120)
+        try antigravityTranscript(home: home, id: "orphan", lines: [done], modified: now - 120)
+        try antigravityTranscript(home: home, id: "idle-boss", lines: [done], modified: now - 120)
+        try antigravityTranscript(home: home, id: "idle-child", lines: [done], modified: now - 120)
+        try summaryDatabase(home: home, rows: [(id: "boss", title: "Boss", workspace: "file:///w"),
+                                               (id: "helper", title: "Helper", workspace: "file:///w"),
+                                               (id: "orphan", title: "Orphan", workspace: "file:///w"),
+                                               (id: "idle-boss", title: "Idle", workspace: "file:///w"),
+                                               (id: "idle-child", title: "Idle child", workspace: "file:///w")],
+                            parents: ["helper": "boss", "idle-child": "idle-boss"])
+        let ids = Set(AntigravityProvider(home: home).sessions(now: now).map(\.id))
+        #expect(ids == ["antigravity:boss", "antigravity:helper"])
     }
 
     @Test func unfinishedStepKeepsAntigravityConversationWorkingForFiveMinutes() throws {
