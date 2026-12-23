@@ -207,6 +207,7 @@ class TerminalWindow: NSWindow {
 
     override func becomeKey() {
         super.becomeKey()
+        scheduleTabBarVisibilitySync()
         resetZoomTabButton.contentTintColor = .controlAccentColor
     }
 
@@ -226,7 +227,7 @@ class TerminalWindow: NSWindow {
         } else {
             tabBarDidDisappear()
         }
-        if SidebarStore.shared.isVisible { scheduleTabBarVisibilitySync() }
+        scheduleTabBarVisibilitySync()
         viewModel.isMainWindow = true
     }
 
@@ -315,20 +316,23 @@ class TerminalWindow: NSWindow {
     /// that move the tab bar into the titlebar override this to update their title.
     func tabBarVisibilityDidChange(_ shown: Bool) {}
 
-    /// Defers the sync so we never toggle the tab bar from inside an AppKit tab callback.
+    /// The titlebar accessory that holds the native tab bar, if AppKit has attached one.
+    var tabBarAccessory: NSTitlebarAccessoryViewController? {
+        titlebarAccessoryViewControllers.first { isTabBar($0) }
+    }
+
+    /// Defers the sync so we never change the tab bar from inside an AppKit tab callback.
     private func scheduleTabBarVisibilitySync() {
         DispatchQueue.main.async { [weak self] in self?.syncTabBarVisibility() }
     }
 
-    /// While the sidebar is visible the native tab bar is hidden (no gap is left, since AppKit
-    /// removes the bar from layout). The tab group keeps all its windows, so tabs, shortcuts
-    /// and goto/move/close keep working.
+    /// While the sidebar is visible the tab bar accessory is hidden. Hiding the accessory keeps
+    /// the tab group intact (tabbing, shortcuts, goto/move/close) and lets the content grow.
     func syncTabBarVisibility() {
-        guard let tabGroup else { return }
-        let shown = !SidebarStore.shared.isVisible && tabGroup.windows.count > 1
-        if tabGroup.isTabBarVisible != shown { toggleTabBar(nil) }
-        if shown { tabBarDidAppear() } else { tabBarDidDisappear() }
-        tabBarVisibilityDidChange(shown)
+        let hidden = SidebarStore.shared.isVisible
+        guard let accessory = tabBarAccessory else { return }
+        accessory.isHidden = hidden
+        tabBarVisibilityDidChange(!hidden)
     }
 
     private func tabBarDidAppear() {

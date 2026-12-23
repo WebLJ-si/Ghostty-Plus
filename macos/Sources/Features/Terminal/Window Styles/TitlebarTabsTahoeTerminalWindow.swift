@@ -160,7 +160,7 @@ class TitlebarTabsTahoeTerminalWindow: TransparentTitlebarTerminalWindow, NSTool
 
         // View model updates must happen on their own ticks.
         DispatchQueue.main.async { [weak self] in
-            self?.viewModel.hasTabBar = true
+            self?.viewModel.hasTabBar = !SidebarStore.shared.isVisible
         }
 
         // Find our clip view
