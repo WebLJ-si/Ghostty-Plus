@@ -42,6 +42,8 @@ final class ClaudeProvider: AgentProvider {
                   let sid = info["sessionId"] as? String, !sid.isEmpty, !sid.contains("/") else { continue }
 
             let cwd = info["cwd"] as? String
+            // claude-mem's background observer is plugin housekeeping, not the user's agent work.
+            if cwd?.contains("/.claude-mem/") == true { continue }
             let busy = info["status"] as? String == "busy"
             let statusAt = AgentFiles.date(info["statusUpdatedAt"]) ?? now
             let groupID = "claude:\(sid)"
