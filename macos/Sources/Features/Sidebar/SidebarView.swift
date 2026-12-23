@@ -131,6 +131,8 @@ struct SidebarHost<Content: View>: View {
                 .animation(reduceMotion ? SidebarMotion.fade : SidebarMotion.panel, value: store.isVisible)
                 .frame(width: store.isVisible ? SidebarView.width : 0, alignment: .leading)
                 .clipped()
+                // Hidden, the sidebar keeps its width 0 in the tree; disabling it stops Tab from reaching its fields.
+                .disabled(!store.isVisible)
                 .accessibilityHidden(!store.isVisible)
             content
         }
