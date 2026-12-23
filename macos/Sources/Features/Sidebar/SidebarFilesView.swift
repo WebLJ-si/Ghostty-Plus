@@ -169,6 +169,7 @@ struct SidebarFilesView: View {
                             .truncationMode(.middle)
                         Spacer(minLength: 0)
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -183,6 +184,7 @@ struct SidebarFilesView: View {
                     .truncationMode(.middle)
                 Spacer(minLength: 0)
             }
+            rowAction(for: entry, visible: hoveredPath == entry.path)
         }
         .padding(.leading, indent)
         .modifier(SidebarRowStyle(selected: false, hovering: hoveredPath == entry.path))
@@ -211,6 +213,35 @@ struct SidebarFilesView: View {
                     .onTapGesture(count: 2) { model.insert(path: entry.path) }
                     .accessibilityAction(named: "Insert path") { model.insert(path: entry.path) }
             }
+        }
+    }
+
+    /// Small hover button at the end of an explorer row: "cd here" for folders, "Insert path" for files.
+    /// Hidden rows stay in the accessibility tree but take no clicks.
+    @ViewBuilder
+    private func rowAction(for entry: FileEntry, visible: Bool) -> some View {
+        if entry.isDirectory {
+            Button { model.changeDirectory(to: entry.path) } label: {
+                Image(systemName: "terminal")
+            }
+            .help("cd into this folder")
+            .accessibilityLabel("cd here")
+            .buttonStyle(.borderless)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .opacity(visible ? 1 : 0)
+            .allowsHitTesting(visible)
+        } else {
+            Button { model.insert(path: entry.path) } label: {
+                Image(systemName: "text.cursor")
+            }
+            .help("Insert this path into the terminal")
+            .accessibilityLabel("Insert path")
+            .buttonStyle(.borderless)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .opacity(visible ? 1 : 0)
+            .allowsHitTesting(visible)
         }
     }
 
