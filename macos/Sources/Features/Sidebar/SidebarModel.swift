@@ -16,15 +16,100 @@ final class SidebarModel: ObservableObject {
     /// Working directory of the focused terminal, if known.
     @Published var pwd: String?
 
-    func refresh() {}
-    func select(tab: SidebarTab.ID) {}
-    func close(tab: SidebarTab.ID) {}
-    /// Open a new tab, optionally starting in `folder`.
-    func newTab(folder: String? = nil) {}
+    /// Weak so that a closed window is not kept alive by its sidebar.
+    weak var controller: TerminalController?
+
+    init() {
+        // shortcut: polls every 0.5s (only while the sidebar is shown) instead of observing each
+        // window's title and pwd, upgrade to notifications if this shows up in profiles.
+        Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] timer in
+            MainActor.assumeIsolated {
+                guard let self else { timer.invalidate(); return }
+                if SidebarStore.shared.isVisible { self.refresh() }
+            }
+        }
+    }
+
+    /// Re-reads the tabs and the focused folder. Publishes only real changes.
+    func refresh() {
+        guard let window = controller?.window else { return }
+        let selected = window.tabGroup?.selectedWindow ?? window
+        let newTabs = tabWindows.map { w in
+            SidebarTab(
+                id: ObjectIdentifier(w),
+                title: w.title,
+                pwd: (w.windowController as? TerminalController)?.focusedSurface?.pwd,
+                isSelected: w == selected
+            )
+        }
+        let newPwd = controller?.focusedSurface?.pwd
+        if tabs != newTabs { tabs = newTabs }
+        if pwd != newPwd { pwd = newPwd }
+    }
+
+    func select(tab: SidebarTab.ID) {
+        window(for: tab)?.makeKeyAndOrderFront(nil)
+    }
+
+    func close(tab: SidebarTab.ID) {
+        (window(for: tab)?.windowController as? TerminalController)?.closeTab(nil)
+    }
+
+    /// Open a new tab, optionally starting in `folder`. Defaults to the focused folder, like Cmd+T.
+    func newTab(folder: String? = nil) {
+        guard let controller, let window = controller.window else { return }
+        var config = Ghostty.SurfaceConfiguration()
+        config.workingDirectory = folder ?? controller.focusedSurface?.pwd
+        _ = TerminalController.newTab(controller.ghostty, from: window, withBaseConfig: config)
+    }
+
     /// Type `command` into the focused terminal and press Return (only typed, not run, if busy).
-    func run(command: String) {}
+    func run(command: String) {
+        // Control characters would act as keys (Ctrl-C, Return) even inside a pinned command.
+        guard !command.isEmpty, !Ghostty.Shell.containsControlCharacters(command),
+              let view = inputSurface, let surface = view.surfaceModel else { return }
+        surface.sendText(command)
+        if !view.needsConfirmQuit {
+            surface.sendKeyEvent(Ghostty.Input.KeyEvent(key: .enter))
+        }
+        Ghostty.moveFocus(to: view)
+    }
+
     /// `cd` the focused terminal into `folder` (opens a new tab instead if it is busy).
-    func changeDirectory(to folder: String) {}
+    func changeDirectory(to folder: String) {
+        guard !Ghostty.Shell.containsControlCharacters(folder),
+              let view = inputSurface, let surface = view.surfaceModel else { return }
+        if view.needsConfirmQuit {
+            newTab(folder: folder)
+            return
+        }
+        // Ctrl-U clears whatever half-typed line is already at the prompt.
+        surface.sendKeyEvent(Ghostty.Input.KeyEvent(key: .u, mods: .ctrl, unshiftedCodepoint: 0x75))
+        surface.sendText("cd -- " + Ghostty.Shell.quote(folder))
+        surface.sendKeyEvent(Ghostty.Input.KeyEvent(key: .enter))
+        Ghostty.moveFocus(to: view)
+    }
+
     /// Insert the shell-escaped `path` at the cursor without running anything.
-    func insert(path: String) {}
+    func insert(path: String) {
+        guard !Ghostty.Shell.containsControlCharacters(path),
+              let view = inputSurface, let surface = view.surfaceModel else { return }
+        surface.sendText(Ghostty.Shell.escape(path) + " ")
+        Ghostty.moveFocus(to: view)
+    }
+
+    /// The focused surface, if its process is still running.
+    private var inputSurface: Ghostty.SurfaceView? {
+        guard let view = controller?.focusedSurface, !view.processExited else { return nil }
+        return view
+    }
+
+    private var tabWindows: [NSWindow] {
+        guard let window = controller?.window else { return [] }
+        return window.tabbedWindows ?? [window]
+    }
+
+    private func window(for id: SidebarTab.ID) -> NSWindow? {
+        tabWindows.first { ObjectIdentifier($0) == id }
+    }
 }
