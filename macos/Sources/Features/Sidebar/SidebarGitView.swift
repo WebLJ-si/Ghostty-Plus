@@ -74,24 +74,7 @@ struct SidebarGitView: View {
     // MARK: - Header
 
     private var header: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "arrow.triangle.branch")
-                .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(snapshot?.name ?? "Git")
-                    .font(.callout.weight(.semibold))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                if let snapshot {
-                    Text(branchLine(snapshot))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .accessibilityLabel(branchAccessibility(snapshot))
-                }
-            }
-            Spacer(minLength: 0)
+        SidebarPanelHeader("Git") {
             Button {
                 refreshCount += 1
             } label: {
@@ -101,8 +84,28 @@ struct SidebarGitView: View {
             .help("Refresh Git Status")
             .accessibilityLabel("Refresh Git status")
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
+    }
+
+    /// The repository name and branch, shown at the top of the panel body.
+    @ViewBuilder
+    private func repoSummary(_ snapshot: GitRepo.Snapshot) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "arrow.triangle.branch")
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(snapshot.name)
+                    .font(.callout.weight(.semibold))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Text(branchLine(snapshot))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .accessibilityLabel(branchAccessibility(snapshot))
+            }
+        }
+        .padding(.horizontal, 6)
     }
 
     private func branchLine(_ s: GitRepo.Snapshot) -> String {
@@ -123,6 +126,9 @@ struct SidebarGitView: View {
 
     @ViewBuilder
     private var content: some View {
+        if let snapshot {
+            repoSummary(snapshot)
+        }
         if let busy {
             HStack(spacing: 6) {
                 ProgressView().controlSize(.small)

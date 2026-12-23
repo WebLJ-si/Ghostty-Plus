@@ -43,17 +43,12 @@ struct SidebarFoldersView: View {
                     model.focusTerminal()
                 }
 
-            HStack {
-                Text("Recent")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                Spacer()
+            SidebarPanelHeader("Recent") {
                 Button("Clear", action: clear)
-                    .buttonStyle(.plain)
+                    .buttonStyle(.borderless)
                     .font(.caption)
                     .disabled(store.recentFolders.isEmpty)
             }
-            .padding(.horizontal, 12)
 
             if store.recentFolders.isEmpty {
                 emptyState("No recent folders yet.\nFolders you visit in the terminal appear here.")

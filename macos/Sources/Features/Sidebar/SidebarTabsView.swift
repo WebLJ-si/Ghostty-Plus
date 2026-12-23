@@ -36,7 +36,7 @@ struct SidebarTabsView: View {
 
     private var tabsSection: some View {
         VStack(alignment: .leading, spacing: 0) {
-            sectionHeader("Open Tabs") {
+            SidebarPanelHeader("Open Tabs") {
                 Button { model.newTab() } label: { Image(systemName: "plus") }
                     .buttonStyle(.borderless)
                     .help("New Tab")
@@ -70,7 +70,7 @@ struct SidebarTabsView: View {
     private var pinnedSection: some View {
         VStack(alignment: .leading, spacing: 0) {
             // Outside the scroll view, so the header and its + stay visible when the list is long.
-            sectionHeader("Pinned") {
+            SidebarPanelHeader("Pinned") {
                 Menu {
                     Button("New Command Pin…") { showingNewPin = true }
                     Button("Pin Current Folder") {
@@ -153,21 +153,6 @@ struct SidebarTabsView: View {
     }
 
     // MARK: - Helpers
-
-    private func sectionHeader<Trailing: View>(
-        _ title: String,
-        @ViewBuilder trailing: () -> Trailing
-    ) -> some View {
-        HStack {
-            Text(title)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.secondary)
-            Spacer()
-            trailing()
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 4)
-    }
 
     private func emptyText(_ text: String) -> some View {
         Text(text)

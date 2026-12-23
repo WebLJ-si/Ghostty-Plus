@@ -14,11 +14,7 @@ struct SidebarShortcutsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text("Shortcuts")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                Spacer()
+            SidebarPanelHeader("Shortcuts") {
                 Button { showingNew = true } label: { Image(systemName: "plus") }
                     .buttonStyle(.borderless)
                     .help("New Shortcut")
@@ -34,8 +30,6 @@ struct SidebarShortcutsView: View {
                         }
                     }
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 4)
             .popover(item: $editing) { shortcut in
                 ShortcutEditorView(existing: shortcut) { name, template in
                     var updated = shortcut

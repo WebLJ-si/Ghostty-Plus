@@ -85,6 +85,29 @@ struct SidebarView: View {
     }
 }
 
+/// Title and trailing buttons at the top of every panel and section. One style and padding for all of them.
+struct SidebarPanelHeader<Trailing: View>: View {
+    let title: String
+    @ViewBuilder let trailing: () -> Trailing
+
+    init(_ title: String, @ViewBuilder trailing: @escaping () -> Trailing) {
+        self.title = title
+        self.trailing = trailing
+    }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(title)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 0)
+            trailing()
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 4)
+    }
+}
+
 /// Puts the sidebar beside the terminal in terminal windows. It is a sibling of the terminal
 /// rather than an overlay, so it follows the titlebar safe area and stays below the traffic lights.
 struct SidebarHost<Content: View>: View {
