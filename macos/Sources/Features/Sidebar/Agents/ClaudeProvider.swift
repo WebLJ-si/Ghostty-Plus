@@ -38,6 +38,7 @@ final class ClaudeProvider: AgentProvider {
         where file.pathExtension == "json" {
             guard let info = AgentFiles.readObject(file),
                   let pid = info["pid"] as? Int, AgentFiles.isAlive(pid),
+                  Self.isSameProcess(pid: pid, procStart: info["procStart"] as? String),
                   let sid = info["sessionId"] as? String, !sid.isEmpty, !sid.contains("/") else { continue }
 
             let cwd = info["cwd"] as? String
@@ -74,6 +75,15 @@ final class ClaudeProvider: AgentProvider {
             result += subagents
         }
         return result
+    }
+
+    /// False when the pid now belongs to another process, i.e. it was reused after this session ended.
+    /// Keeps the session when procStart or the process start cannot be read.
+    static func isSameProcess(pid: Int, procStart: String?) -> Bool {
+        guard let procStart, let recorded = AgentFiles.procStart(procStart),
+              let actual = AgentFiles.processStart(pid) else { return true }
+        // procStart has whole seconds, so it can be up to a second below the kernel's time.
+        return abs(recorded.timeIntervalSince(actual)) < 2
     }
 
     private func subagentSessions(sid: String, parentID: String, cwd: String?, parentBusy: Bool,

@@ -138,6 +138,28 @@ enum AgentFiles {
         return URL(fileURLWithPath: path).lastPathComponent
     }
 
+    /// Start time of a running process, from the kernel (sysctl KERN_PROC_PID). Nil when it cannot be read.
+    static func processStart(_ pid: Int) -> Date? {
+        guard pid > 0, pid <= Int(Int32.max) else { return nil }
+        var info = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.stride
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, Int32(pid)]
+        guard sysctl(&mib, UInt32(mib.count), &info, &size, nil, 0) == 0, size >= MemoryLayout<kinfo_proc>.stride,
+              info.kp_proc.p_pid == Int32(pid) else { return nil }
+        let start = info.kp_proc.p_starttime
+        return Date(timeIntervalSince1970: TimeInterval(start.tv_sec) + TimeInterval(start.tv_usec) / 1_000_000)
+    }
+
+    /// The `procStart` of a Claude session file, e.g. "Tue Dec 23 14:03:22 2026". The clock is UTC and the
+    /// seconds are whole: checked against the kernel's start times on this machine.
+    static func procStart(_ text: String) -> Date? {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "UTC")
+        formatter.dateFormat = "EEE MMM d HH:mm:ss yyyy"
+        return formatter.date(from: text)
+    }
+
     /// True when the process exists (EPERM means it exists but belongs to someone else).
     static func isAlive(_ pid: Int) -> Bool {
         guard pid > 0, pid <= Int(Int32.max) else { return false }

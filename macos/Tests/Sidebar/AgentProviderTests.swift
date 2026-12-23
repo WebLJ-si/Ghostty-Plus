@@ -30,12 +30,14 @@ struct AgentProviderTests {
     // MARK: Claude Code
 
     private func claudeSession(home: URL, pid: Int = Int(getpid()), sessionID: String = "s1",
-                               status: String, statusAt: Date, now: Date) throws -> URL {
+                               status: String, statusAt: Date, now: Date, procStart: String? = nil) throws -> URL {
         let file = home.appendingPathComponent(".claude/sessions/\(pid).json")
-        try write(json([
+        var info: [String: Any] = [
             "pid": pid, "sessionId": sessionID, "cwd": "/work/demo", "startedAt": ms(now - 600),
             "status": status, "statusUpdatedAt": ms(statusAt), "name": "Refactor parser",
-        ]), to: file)
+        ]
+        info["procStart"] = procStart
+        try write(json(info), to: file)
         return home.appendingPathComponent(".claude/projects/-work-demo/\(sessionID).jsonl")
     }
 
@@ -87,6 +89,33 @@ struct AgentProviderTests {
         let now = Date()
         _ = try claudeSession(home: home, pid: 2_147_483_646, status: "busy", statusAt: now, now: now)
         #expect(ClaudeProvider(home: home).sessions(now: now).isEmpty)
+    }
+
+    /// procStart as Claude Code writes it: UTC, whole seconds.
+    private func procStartText(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "UTC")
+        formatter.dateFormat = "EEE MMM d HH:mm:ss yyyy"
+        return formatter.string(from: date)
+    }
+
+    @Test func sessionWhosePidWasReusedIsIgnored() throws {
+        let home = try makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let now = Date()
+        let started = try #require(AgentFiles.processStart(Int(getpid())))
+        _ = try claudeSession(home: home, status: "busy", statusAt: now, now: now, procStart: procStartText(started))
+        #expect(ClaudeProvider(home: home).sessions(now: now).count == 1)
+
+        // The same pid, but the file was written by an earlier process an hour before this one started.
+        _ = try claudeSession(home: home, status: "busy", statusAt: now, now: now,
+                              procStart: procStartText(started - 3600))
+        #expect(ClaudeProvider(home: home).sessions(now: now).isEmpty)
+
+        // An unreadable procStart keeps today's behaviour.
+        _ = try claudeSession(home: home, status: "busy", statusAt: now, now: now, procStart: "not a date")
+        #expect(ClaudeProvider(home: home).sessions(now: now).count == 1)
     }
 
     @Test func subagentsFollowTheirParent() throws {
