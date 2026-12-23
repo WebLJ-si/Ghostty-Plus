@@ -291,7 +291,9 @@ private struct ShortcutEditorView: View {
         _template = State(initialValue: existing?.template ?? "")
     }
 
-    private var isValid: Bool { ShortcutStore.isValidTemplate(template) }
+    private var isValid: Bool {
+        ShortcutStore.isValidTemplate(template) && ShortcutTemplate.unsafeReason(in: template) == nil
+    }
     private var inputs: [ShortcutInput] { ShortcutTemplate.inputs(in: template) }
 
     var body: some View {
@@ -335,7 +337,12 @@ private struct ShortcutEditorView: View {
                 }
             }
 
-            if !template.isEmpty && !isValid {
+            if let problem = ShortcutTemplate.unsafeReason(in: template) {
+                Text(problem)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if !template.isEmpty && !ShortcutStore.isValidTemplate(template) {
                 Text("Use a single line without control characters.")
                     .font(.caption)
                     .foregroundStyle(.red)

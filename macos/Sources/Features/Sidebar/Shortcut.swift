@@ -44,8 +44,90 @@ enum ShortcutTemplate {
         return result
     }
 
-    /// The final command, or nil when an input is missing, empty or contains control characters.
+    /// Why the template cannot be run safely, or nil when it can. A quoted value is safe in plain
+    /// text and in `$(...)`, but inside quotes or backticks the quoting closes or the value runs
+    /// as code. Heredoc bodies are refused outright.
+    static func unsafeReason(in template: String) -> String? {
+        let matches = template.matches(of: placeholder)
+        guard !matches.isEmpty else { return nil }
+        if template.contains("<<") {
+            return "Placeholders can not be used in a command with a heredoc (<<)."
+        }
+        var spans: [String.Index: (end: String.Index, name: String)] = [:]
+        for match in matches { spans[match.range.lowerBound] = (match.range.upperBound, String(match.1)) }
+
+        var stack: [ShellContext] = []
+        var escaped = false
+        var i = template.startIndex
+        while i < template.endIndex {
+            if let span = spans[i] {
+                if stack.contains(where: \.isQuote) {
+                    return "Remove the quotes around {{\(span.name)}}; values are quoted automatically."
+                }
+                i = span.end
+                continue
+            }
+            let c = template[i]
+            i = template.index(after: i)
+            if escaped { escaped = false; continue }
+            let next = i < template.endIndex ? template[i] : nil
+            switch stack.last {
+            case .single:
+                if c == "'" { stack.removeLast() }
+            case .ansiC:
+                if c == "\\" { escaped = true } else if c == "'" { stack.removeLast() }
+            case .double:
+                if c == "\\" {
+                    escaped = true
+                } else if c == "\"" {
+                    stack.removeLast()
+                } else if c == "`" {
+                    stack.append(.backtick)
+                } else if c == "$", next == "(" {
+                    stack.append(.commandSub)
+                    i = template.index(after: i)
+                }
+            default:
+                if c == "\\" {
+                    escaped = true
+                } else if c == "'" {
+                    stack.append(.single)
+                } else if c == "\"" {
+                    stack.append(.double)
+                } else if c == "`" {
+                    if stack.last == .backtick { stack.removeLast() } else { stack.append(.backtick) }
+                } else if c == "$", next == "'" {
+                    stack.append(.ansiC)
+                    i = template.index(after: i)
+                } else if c == "$", next == "(" {
+                    stack.append(.commandSub)
+                    i = template.index(after: i)
+                } else if c == "(" {
+                    stack.append(.paren)
+                } else if c == ")", stack.last == .paren || stack.last == .commandSub {
+                    stack.removeLast()
+                }
+            }
+        }
+        return nil
+    }
+
+    /// Open syntax that a placeholder can sit inside. Quotes are the ones that matter.
+    private enum ShellContext {
+        case paren, commandSub, single, double, backtick, ansiC
+
+        var isQuote: Bool {
+            switch self {
+            case .single, .double, .backtick, .ansiC: true
+            case .paren, .commandSub: false
+            }
+        }
+    }
+
+    /// The final command, or nil when an input is missing, empty, contains control characters,
+    /// or the template is unsafe (see `unsafeReason`).
     static func command(_ template: String, values: [String: String]) -> String? {
+        guard unsafeReason(in: template) == nil else { return nil }
         for input in inputs(in: template) {
             guard let value = values[input.name], !value.isEmpty,
                   !Ghostty.Shell.containsControlCharacters(value) else { return nil }
