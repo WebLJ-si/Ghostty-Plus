@@ -6,6 +6,13 @@ import GhosttyKit
 
 /// A classic, tabbed terminal experience.
 class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Controller {
+    /// Sidebar state for this window. Its controller link is set here.
+    lazy var sidebarModel: SidebarModel = {
+        let model = SidebarModel()
+        model.controller = self
+        return model
+    }()
+
     override var windowNibName: NSNib.Name? {
         let defaultValue = "Terminal"
 
@@ -1144,14 +1151,19 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
 
         // Initialize our content view to the SwiftUI root
         let container = TerminalViewContainer {
-            TerminalView(ghostty: ghostty, viewModel: self, delegate: self)
+            SidebarHost(model: sidebarModel) {
+                TerminalView(ghostty: ghostty, viewModel: self, delegate: self)
+            }
         }
 
         // Set the initial content size on the container so that
         // intrinsicContentSize returns the correct value immediately,
         // without waiting for @FocusedValue to propagate through the
         // SwiftUI focus chain.
-        container.initialContentSize = focusedSurface?.initialSize
+        // The sidebar takes part of the window width, so add it to the requested terminal size.
+        container.initialContentSize = focusedSurface?.initialSize.map {
+            NSSize(width: $0.width + (SidebarStore.shared.isVisible ? SidebarView.width : 0), height: $0.height)
+        }
 
         window.contentView = container
 

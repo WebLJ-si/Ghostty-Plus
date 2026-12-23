@@ -244,6 +244,15 @@ class AppDelegate: NSObject,
         // Store our start time
         applicationLaunchTime = ProcessInfo.processInfo.systemUptime
 
+        // View > Toggle Sidebar. Cmd+Shift+L is not a default Ghostty keybind, so it reaches
+        // the menu even while a terminal has focus (SurfaceView passes unbound Cmd keys on).
+        if let viewMenu = NSApp.mainMenu?.item(withTitle: "View")?.submenu {
+            let item = NSMenuItem(title: "Toggle Sidebar", action: #selector(toggleSidebar(_:)), keyEquivalent: "l")
+            item.keyEquivalentModifierMask = [.command, .shift]
+            item.target = self
+            viewMenu.addItem(item)
+        }
+
         // Check if secure input was enabled when we last quit.
         if UserDefaults.ghostty.bool(forKey: "SecureInput") != SecureInput.shared.enabled {
             toggleSecureInput(self)
@@ -1073,6 +1082,10 @@ class AppDelegate: NSObject,
     @IBAction func showHelp(_ sender: Any) {
         guard let url = URL(string: "https://ghostty.org/docs") else { return }
         NSWorkspace.shared.open(url)
+    }
+
+    @IBAction func toggleSidebar(_ sender: Any?) {
+        SidebarStore.shared.isVisible.toggle()
     }
 
     @IBAction func toggleSecureInput(_ sender: Any) {
