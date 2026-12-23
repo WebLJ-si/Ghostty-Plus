@@ -118,9 +118,13 @@ enum AgentFiles {
         return AgentEvent(id: id, kind: kind, text: clipped, date: date)
     }
 
-    /// True when a shell command runs `git commit`.
+    /// True when a shell command runs `git commit` as a command: at the start or after ; & | ( or a newline,
+    /// with optional `-C dir` / `-c k=v`. Quoted text is blanked first, so `grep "git commit"` does not match.
     static func isCommit(_ command: String) -> Bool {
-        command.range(of: #"\bgit\s+commit\b"#, options: .regularExpression) != nil
+        let unquoted = command.replacingOccurrences(of: #""(?:\\.|[^"\\])*"|'[^']*'"#, with: "\"\"",
+                                                    options: .regularExpression)
+        return unquoted.range(of: #"(^|[;&|(\n])\s*git(\s+-C\s+\S+|\s+-c\s+\S+)*\s+commit(?![\w-])"#,
+                              options: .regularExpression) != nil
     }
 
     static func folderName(_ path: String?) -> String? {

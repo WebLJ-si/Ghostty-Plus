@@ -442,6 +442,19 @@ struct AgentProviderTests {
         #expect(AntigravityProvider(home: home).sessions(now: now).isEmpty)
     }
 
+    @Test func commitDetectionMatchesOnlyGitCommitCommands() {
+        for command in ["git commit -m fix", "cd repo && git commit -am x", "make; git commit",
+                        "git -C ../app commit -m x", "git -c user.name=Me commit", "test -f x | git commit",
+                        "echo ok\ngit commit", "git -c user.name=\"A B\" commit -m y"] {
+            #expect(AgentFiles.isCommit(command), "\(command)")
+        }
+        for command in ["echo \"git commit\"", "grep 'git commit' log.txt", "rg \"git commit\" src",
+                        "git log --grep=\"git commit\"", "git commit-tree abc", "echo git commit",
+                        "git status && echo \"done; git commit\"", "xgit commit", ""] {
+            #expect(!AgentFiles.isCommit(command), "\(command)")
+        }
+    }
+
     @Test func parentsComeBeforeSubagents() {
         func session(_ id: String, parent: String? = nil) -> AgentSession {
             AgentSession(id: id, tool: .claude, title: id, cwd: nil, parentID: parent, startedAt: Date(),
