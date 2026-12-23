@@ -392,7 +392,8 @@ enum GitRepo {
         for (handle, collector) in [(stdout.fileHandleForReading, outCollector),
                                     (stderr.fileHandleForReading, errCollector)] {
             drained.enter()
-            DispatchQueue.global(qos: .utility).async {
+            // A dedicated thread, not a shared queue: a reader that starts late loses git's output.
+            Thread.detachNewThread {
                 while true {
                     let chunk = handle.availableData
                     if chunk.isEmpty { break }
@@ -408,7 +409,8 @@ enum GitRepo {
             process.terminate()
             _ = exited.wait(timeout: .now() + 1)
         }
-        _ = drained.wait(timeout: .now() + 1)
+        // Partial output must never look like success: an empty filter list would run repo filters.
+        if drained.wait(timeout: .now() + timeout) == .timedOut { timedOut = true }
 
         guard !timedOut, process.terminationStatus == 0 else {
             return Output(status: timedOut ? -2 : process.terminationStatus, data: nil,
