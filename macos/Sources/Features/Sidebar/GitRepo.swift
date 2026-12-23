@@ -73,6 +73,8 @@ enum GitRepo {
     static let branchLimit = 100
     static let outputLimit = 4_000_000
     static let readTimeout: TimeInterval = 5
+    /// Worktree add and remove write a whole checkout. Killing git mid-checkout leaves it corrupt.
+    static let writeTimeout: TimeInterval = 300
 
     private static let configArgs = [
         "-c", "core.fsmonitor=false",
@@ -270,7 +272,8 @@ enum GitRepo {
         guard let overrides = filterOverrides(in: root) else {
             throw Failure(message: "Could not read this repository's git config.")
         }
-        let result = run(["worktree", "add", "-b", name, path], in: root, overrides: overrides)
+        let result = run(["worktree", "add", "-b", name, path], in: root, overrides: overrides,
+                         timeout: writeTimeout)
         guard result.status == 0 else { throw Failure(message: result.errorText) }
         return path
     }
@@ -305,7 +308,7 @@ enum GitRepo {
         guard let overrides = filterOverrides(in: root) else {
             throw Failure(message: "Could not read this repository's git config.")
         }
-        let result = run(["worktree", "remove", path], in: root, overrides: overrides)
+        let result = run(["worktree", "remove", path], in: root, overrides: overrides, timeout: writeTimeout)
         guard result.status == 0 else { throw Failure(message: result.errorText) }
     }
 

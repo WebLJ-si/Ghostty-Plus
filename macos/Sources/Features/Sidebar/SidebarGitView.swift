@@ -17,6 +17,8 @@ struct SidebarGitView: View {
     @State private var createdPath: String?
     @State private var pendingRemove: RemovePlan?
     @State private var message: String?
+    /// What a worktree add, remove or removal check is doing right now. Shown with a spinner.
+    @State private var busy: String?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -111,6 +113,16 @@ struct SidebarGitView: View {
 
     @ViewBuilder
     private var content: some View {
+        if let busy {
+            HStack(spacing: 6) {
+                ProgressView().controlSize(.small)
+                Text(busy)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 6)
+            .accessibilityElement(children: .combine)
+        }
         if let snapshot {
             changesSection(snapshot)
             worktreesSection(snapshot)
@@ -249,7 +261,7 @@ struct SidebarGitView: View {
                         .accessibilityLabel("New branch name")
                     HStack(spacing: 6) {
                         Button("Create") { createWorktree(s) }
-                            .disabled(!GitRepo.isSafeBranchName(newName))
+                            .disabled(!GitRepo.isSafeBranchName(newName) || busy != nil)
                         Button("Cancel") { creating = false; newName = "" }
                     }
                     .controlSize(.small)
@@ -322,9 +334,11 @@ struct SidebarGitView: View {
     }
 
     /// Runs a blocking git call off the main thread, then hands the result back on it.
-    private func background<T: Sendable>(_ work: @escaping @Sendable () throws -> T,
+    private func background<T: Sendable>(_ label: String, _ work: @escaping @Sendable () throws -> T,
                                          done: @escaping @MainActor (T) -> Void) {
+        busy = label
         Task { @MainActor in
+            defer { busy = nil }
             do {
                 let value = try await Task.detached(priority: .utility) { try work() }.value
                 done(value)
@@ -353,7 +367,7 @@ struct SidebarGitView: View {
         let name = newName
         let root = s.root
         message = nil
-        background({ try GitRepo.worktreeAdd(name: name, root: root, mainPath: main) }) { path in
+        background("Creating worktree \(name)…", { try GitRepo.worktreeAdd(name: name, root: root, mainPath: main) }) { path in
             newName = ""
             creating = false
             createdPath = path
@@ -364,7 +378,7 @@ struct SidebarGitView: View {
     /// Lists what the removal would delete first, so the alert can name it.
     private func prepareRemove(_ wt: GitRepo.Worktree) {
         message = nil
-        background({ try GitRepo.removalLeftovers(path: wt.path) }) { leftovers in
+        background("Checking \(wt.name)…", { try GitRepo.removalLeftovers(path: wt.path) }) { leftovers in
             pendingRemove = RemovePlan(worktree: wt, leftovers: leftovers)
         }
     }
@@ -372,7 +386,7 @@ struct SidebarGitView: View {
     private func remove(_ wt: GitRepo.Worktree) {
         guard let root = snapshot?.root else { return }
         message = nil
-        background({ try GitRepo.worktreeRemove(path: wt.path, root: root) }) { _ in
+        background("Removing \(wt.name)…", { try GitRepo.worktreeRemove(path: wt.path, root: root) }) { _ in
             refreshCount += 1
         }
     }
