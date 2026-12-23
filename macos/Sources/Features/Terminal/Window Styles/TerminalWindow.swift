@@ -38,6 +38,9 @@ class TerminalWindow: NSWindow {
     /// Sets up our tab context menu
     private var tabMenuObserver: NSObjectProtocol?
 
+    /// Keeps the native tab bar in step with the sidebar, which lists our tabs instead.
+    private var sidebarObservation: AnyCancellable?
+
     /// Handles inline tab title editing for this host window.
     private(set) lazy var tabTitleEditor = TabTitleEditor(
         hostWindow: self,
@@ -94,6 +97,10 @@ class TerminalWindow: NSWindow {
             guard let self, let menu = n.object as? NSMenu else { return }
             self.configureTabContextMenuIfNeeded(menu)
         }
+
+        sidebarObservation = SidebarStore.shared.$isVisible
+            .dropFirst()
+            .sink { [weak self] _ in self?.scheduleTabBarVisibilitySync() }
 
         // This is required so that window restoration properly creates our tabs
         // again. I'm not sure why this is required. If you don't do this, then
@@ -219,6 +226,7 @@ class TerminalWindow: NSWindow {
         } else {
             tabBarDidDisappear()
         }
+        if SidebarStore.shared.isVisible { scheduleTabBarVisibilitySync() }
         viewModel.isMainWindow = true
     }
 
@@ -261,6 +269,7 @@ class TerminalWindow: NSWindow {
         if isTabBar(childViewController) {
             childViewController.identifier = Self.tabBarIdentifier
             tabBarDidAppear()
+            scheduleTabBarVisibilitySync()
         }
     }
 
@@ -300,6 +309,26 @@ class TerminalWindow: NSWindow {
         // View controllers should be tagged with this as soon as possible to
         // increase our accuracy. We do this manually.
         return childViewController.identifier == Self.tabBarIdentifier
+    }
+
+    /// Called after the tab bar is shown or hidden by `syncTabBarVisibility`. Subclasses
+    /// that move the tab bar into the titlebar override this to update their title.
+    func tabBarVisibilityDidChange(_ shown: Bool) {}
+
+    /// Defers the sync so we never toggle the tab bar from inside an AppKit tab callback.
+    private func scheduleTabBarVisibilitySync() {
+        DispatchQueue.main.async { [weak self] in self?.syncTabBarVisibility() }
+    }
+
+    /// While the sidebar is visible the native tab bar is hidden (no gap is left, since AppKit
+    /// removes the bar from layout). The tab group keeps all its windows, so tabs, shortcuts
+    /// and goto/move/close keep working.
+    func syncTabBarVisibility() {
+        guard let tabGroup else { return }
+        let shown = !SidebarStore.shared.isVisible && tabGroup.windows.count > 1
+        if tabGroup.isTabBarVisible != shown { toggleTabBar(nil) }
+        if shown { tabBarDidAppear() } else { tabBarDidDisappear() }
+        tabBarVisibilityDidChange(shown)
     }
 
     private func tabBarDidAppear() {

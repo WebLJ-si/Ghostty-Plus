@@ -238,6 +238,12 @@ class TitlebarTabsTahoeTerminalWindow: TransparentTitlebarTerminalWindow, NSTool
         }
     }
 
+    // The title is hidden while the tab bar occupies the titlebar; show it again when we hide the bar.
+    override func tabBarVisibilityDidChange(_ shown: Bool) {
+        super.tabBarVisibilityDidChange(shown)
+        DispatchQueue.main.async { self.viewModel.hasTabBar = shown }
+    }
+
     func removeTabBar() {
         // View model needs to be updated on another tick because it
         // triggers view updates.
