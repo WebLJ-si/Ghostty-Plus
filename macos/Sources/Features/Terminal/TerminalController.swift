@@ -1312,6 +1312,13 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         self.fixTabBar()
     }
 
+    // Recents are recorded only for regular terminal windows. The quick terminal and other
+    // BaseTerminalController subclasses inherit the base implementation, which does not record.
+    override func pwdDidChange(to: URL?) {
+        if let path = to?.path { SidebarStore.shared.recordVisit(folder: path) }
+        super.pwdDidChange(to: to)
+    }
+
     override func windowDidMove(_ notification: Notification) {
         super.windowDidMove(notification)
         self.fixTabBar()

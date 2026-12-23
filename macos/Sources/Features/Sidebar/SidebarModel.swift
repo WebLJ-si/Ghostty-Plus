@@ -19,15 +19,40 @@ final class SidebarModel: ObservableObject {
     /// Weak so that a closed window is not kept alive by its sidebar.
     weak var controller: TerminalController?
 
+    private var cancellables = Set<AnyCancellable>()
+
     init() {
         // shortcut: polls every 0.5s (only while the sidebar is shown) instead of observing each
         // window's title and pwd, upgrade to notifications if this shows up in profiles.
-        Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] timer in
+        // The .common mode keeps it running while menus are open or the mouse is held down.
+        // The closure holds self weakly and the timer invalidates itself once self is gone.
+        let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] timer in
             MainActor.assumeIsolated {
                 guard let self else { timer.invalidate(); return }
-                if SidebarStore.shared.isVisible { self.refresh() }
+                self.refreshIfVisible()
             }
         }
+        RunLoop.main.add(timer, forMode: .common)
+
+        // @Published sends its value before it is stored, so hop to the next main-loop turn
+        // before reading isVisible. Otherwise refresh would see the old value.
+        SidebarStore.shared.$isVisible
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                MainActor.assumeIsolated { self?.refreshIfVisible() }
+            }
+            .store(in: &cancellables)
+
+        NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)
+            .sink { [weak self] _ in
+                MainActor.assumeIsolated { self?.refreshIfVisible() }
+            }
+            .store(in: &cancellables)
+    }
+
+    /// Refreshes only while the sidebar is shown, so hidden sidebars cost nothing.
+    private func refreshIfVisible() {
+        if SidebarStore.shared.isVisible { refresh() }
     }
 
     /// Re-reads the tabs and the focused folder. Publishes only real changes.
@@ -69,6 +94,9 @@ final class SidebarModel: ObservableObject {
         guard !command.isEmpty, !Ghostty.Shell.containsControlCharacters(command),
               let view = inputSurface, let surface = view.surfaceModel else { return }
         surface.sendText(command)
+        // needsConfirmQuit is true whenever the shell is not known to be idle. Without shell
+        // integration it is always true, so the command is typed but not run. That is the
+        // safe default: the user presses Return themselves rather than running it blindly.
         if !view.needsConfirmQuit {
             surface.sendKeyEvent(Ghostty.Input.KeyEvent(key: .enter))
         }
@@ -79,6 +107,9 @@ final class SidebarModel: ObservableObject {
     func changeDirectory(to folder: String) {
         guard !Ghostty.Shell.containsControlCharacters(folder),
               let view = inputSurface, let surface = view.surfaceModel else { return }
+        // needsConfirmQuit is always true without shell integration, so cd opens a new tab there
+        // instead of typing into the existing one. This is the safe behaviour: a busy or unknown
+        // shell is never sent keystrokes.
         if view.needsConfirmQuit {
             newTab(folder: folder)
             return
