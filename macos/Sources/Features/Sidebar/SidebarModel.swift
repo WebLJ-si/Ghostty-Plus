@@ -93,29 +93,40 @@ final class SidebarModel: ObservableObject {
         // Control characters would act as keys (Ctrl-C, Return) even inside a pinned command.
         guard !command.isEmpty, !Ghostty.Shell.containsControlCharacters(command),
               let view = inputSurface, let surface = view.surfaceModel else { return }
+        // A busy or unknown shell gets the command typed but not run. That is the safe default:
+        // the user presses Return themselves rather than running it blindly.
+        let idle = isIdle(view)
+        // Clear a half-typed line first, otherwise the command is appended to it and run.
+        if idle { clearPromptLine(surface) }
         surface.sendText(command)
-        // needsConfirmQuit is true whenever the shell is not known to be idle. Without shell
-        // integration it is always true, so the command is typed but not run. That is the
-        // safe default: the user presses Return themselves rather than running it blindly.
-        if !view.needsConfirmQuit {
+        if idle {
             surface.sendKeyEvent(Ghostty.Input.KeyEvent(key: .enter))
         }
         Ghostty.moveFocus(to: view)
+    }
+
+    /// True only when the shell is at its prompt. cursorIsAtPrompt works without shell
+    /// integration and regardless of confirm-close-surface. needsConfirmQuit keeps `always`
+    /// and read-only surfaces counted as busy.
+    private func isIdle(_ view: Ghostty.SurfaceView) -> Bool {
+        view.cursorIsAtPrompt && !view.needsConfirmQuit
+    }
+
+    /// Ctrl-U clears whatever half-typed line is already at the prompt.
+    private func clearPromptLine(_ surface: Ghostty.Surface) {
+        surface.sendKeyEvent(Ghostty.Input.KeyEvent(key: .u, mods: .ctrl, unshiftedCodepoint: 0x75))
     }
 
     /// `cd` the focused terminal into `folder` (opens a new tab instead if it is busy).
     func changeDirectory(to folder: String) {
         guard !Ghostty.Shell.containsControlCharacters(folder),
               let view = inputSurface, let surface = view.surfaceModel else { return }
-        // needsConfirmQuit is always true without shell integration, so cd opens a new tab there
-        // instead of typing into the existing one. This is the safe behaviour: a busy or unknown
-        // shell is never sent keystrokes.
-        if view.needsConfirmQuit {
+        // A busy or unknown shell opens a new tab instead of receiving keystrokes.
+        if !isIdle(view) {
             newTab(folder: folder)
             return
         }
-        // Ctrl-U clears whatever half-typed line is already at the prompt.
-        surface.sendKeyEvent(Ghostty.Input.KeyEvent(key: .u, mods: .ctrl, unshiftedCodepoint: 0x75))
+        clearPromptLine(surface)
         surface.sendText("cd -- " + Ghostty.Shell.quote(folder))
         surface.sendKeyEvent(Ghostty.Input.KeyEvent(key: .enter))
         Ghostty.moveFocus(to: view)

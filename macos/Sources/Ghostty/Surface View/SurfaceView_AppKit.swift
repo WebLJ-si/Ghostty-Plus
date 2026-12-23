@@ -150,6 +150,13 @@ extension Ghostty {
             return ghostty_surface_needs_confirm_quit(surface)
         }
 
+        // True when the shell reports its cursor is at a prompt. Unlike needsConfirmQuit this does
+        // not depend on confirm-close-surface.
+        var cursorIsAtPrompt: Bool {
+            guard let surface = self.surface else { return false }
+            return ghostty_surface_cursor_is_at_prompt(surface)
+        }
+
         // Returns true if the process in this surface has exited.
         var processExited: Bool {
             guard let surface = self.surface else { return true }

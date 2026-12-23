@@ -41,6 +41,52 @@ struct ShortcutTests {
         #expect(ShortcutTemplate.shellValue("~/Docs") == "'~/Docs'")
     }
 
+    @Test func placeholdersInsideQuotesAreRefused() {
+        let refused = [
+            #"git commit -m "{{a}}""#,
+            "git commit -m '{{a}}'",
+            "echo `{{a}}`",
+            #"echo "$(echo {{a}})""#,
+            "echo $'{{a}}'",
+            #"echo "x" '{{a}}'"#,
+        ]
+        for template in refused {
+            #expect(ShortcutTemplate.unsafeReason(in: template) != nil, "\(template)")
+            #expect(ShortcutTemplate.command(template, values: ["a": "x"]) == nil, "\(template)")
+        }
+    }
+
+    @Test func placeholdersOutsideQuotesAreAllowed() {
+        let allowed: [(String, String)] = [
+            ("echo {{a}}", "echo x"),
+            (#"echo \"{{a}}\""#, #"echo \"x\""#),
+            ("echo $(echo {{a}})", "echo $(echo x)"),
+            ("echo \"a\" {{a}}", "echo \"a\" x"),
+        ]
+        for (template, expected) in allowed {
+            #expect(ShortcutTemplate.unsafeReason(in: template) == nil, "\(template)")
+            #expect(ShortcutTemplate.command(template, values: ["a": "x"]) == expected, "\(template)")
+        }
+    }
+
+    @Test func quotedPlaceholderNeverReachesTheShellUnquoted() {
+        // The value would be quoted, but a quote context would let the quoting break out.
+        #expect(ShortcutTemplate.command("git commit -m \"{{a}}\"", values: ["a": "$(touch /tmp/x)"]) == nil)
+        #expect(ShortcutTemplate.command("echo {{a}}", values: ["a": "$(touch /tmp/x)"]) == "echo '$(touch /tmp/x)'")
+    }
+
+    @Test func quoteMessageNamesThePlaceholder() {
+        #expect(ShortcutTemplate.unsafeReason(in: #"git commit -m "{{message}}""#)
+            == "Remove the quotes around {{message}}; values are quoted automatically.")
+    }
+
+    @Test func heredocWithPlaceholderIsRefused() {
+        #expect(ShortcutTemplate.unsafeReason(in: "cat <<EOF {{a}}") != nil)
+        #expect(ShortcutTemplate.command("cat <<EOF {{a}}", values: ["a": "x"]) == nil)
+        // Without a placeholder a heredoc is just text, as before.
+        #expect(ShortcutTemplate.unsafeReason(in: "cat <<EOF") == nil)
+    }
+
     @Test func valuesAreNeverRescanned() {
         let command = ShortcutTemplate.command("echo {{a}} {{b}}", values: ["a": "{{b}}", "b": "X"])
         #expect(command == "echo '{{b}}' X")
