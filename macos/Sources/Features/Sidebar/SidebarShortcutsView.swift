@@ -10,6 +10,7 @@ struct SidebarShortcutsView: View {
     @State private var expandedID: Shortcut.ID?
     @State private var showingNew = false
     @State private var editing: Shortcut?
+    @State private var pendingDelete: Shortcut?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -66,16 +67,25 @@ struct SidebarShortcutsView: View {
                                 isLast: index == store.shortcuts.count - 1,
                                 expandedID: $expandedID,
                                 reduceMotion: reduceMotion,
-                                model: model
-                            ) {
-                                editing = shortcut
-                            }
+                                model: model,
+                                onEdit: { editing = shortcut },
+                                onDelete: { pendingDelete = shortcut }
+                            )
                         }
                     }
                     .padding(.horizontal, 6)
                     .padding(.bottom, 8)
                 }
             }
+        }
+        .alert("Delete Shortcut?", isPresented: Binding(
+            get: { pendingDelete != nil },
+            set: { if !$0 { pendingDelete = nil } }
+        ), presenting: pendingDelete) { shortcut in
+            Button("Delete", role: .destructive) { store.remove(id: shortcut.id) }
+            Button("Cancel", role: .cancel) {}
+        } message: { shortcut in
+            Text("\"\(shortcut.name)\" will be removed. This cannot be undone.")
         }
     }
 }
@@ -89,6 +99,7 @@ private struct ShortcutRow: View {
     let reduceMotion: Bool
     let model: SidebarModel
     let onEdit: () -> Void
+    let onDelete: () -> Void
 
     @State private var hovering = false
 
@@ -132,7 +143,7 @@ private struct ShortcutRow: View {
                 Button("Move Down") { ShortcutStore.shared.move(id: shortcut.id, by: 1) }
                     .disabled(isLast)
                 Divider()
-                Button("Delete") { ShortcutStore.shared.remove(id: shortcut.id) }
+                Button("Delete", role: .destructive, action: onDelete)
             }
 
             if expanded {

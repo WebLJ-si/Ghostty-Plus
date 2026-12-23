@@ -297,22 +297,9 @@ struct SidebarGitView: View {
     private func branchesSection(_ s: GitRepo.Snapshot) -> some View {
         CollapsibleSection(title: "Branches", trailing: "\(s.branches.count)", id: "branches", open: $open) {
             ForEach(s.branches) { branch in
-                GitRowButton(selected: branch.isCurrent, help: "Switch to \(branch.name)") {
+                BranchRow(branch: branch) {
                     model.run(command: "git switch " + Ghostty.Shell.quote(branch.name))
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: branch.isCurrent ? "checkmark" : "arrow.triangle.branch")
-                            .font(.caption)
-                            .foregroundStyle(branch.isCurrent ? Color.accentColor : Color.secondary)
-                            .frame(width: 12)
-                            .accessibilityHidden(true)
-                        Text(branch.name)
-                            .font(.callout)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    }
                 }
-                .accessibilityLabel(branch.isCurrent ? "\(branch.name), current branch" : branch.name)
             }
         }
     }
@@ -475,6 +462,47 @@ private struct CollapsibleSection<Content: View>: View {
                 .transition(reduceMotion ? .identity : .opacity)
             }
         }
+    }
+}
+
+/// A branch. A single click only highlights it: double-click, the context menu or VoiceOver's
+/// default action switches to it. The current branch does nothing.
+private struct BranchRow: View {
+    let branch: GitRepo.Branch
+    let onSwitch: () -> Void
+
+    @State private var hovering = false
+
+    private func switchIfNeeded() {
+        if !branch.isCurrent { onSwitch() }
+    }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: branch.isCurrent ? "checkmark" : "arrow.triangle.branch")
+                .font(.caption)
+                .foregroundStyle(branch.isCurrent ? Color.accentColor : Color.secondary)
+                .frame(width: 12)
+                .accessibilityHidden(true)
+            Text(branch.name)
+                .font(.callout)
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .modifier(SidebarRowStyle(selected: branch.isCurrent, hovering: hovering))
+        .onHover { hovering = $0 }
+        .onTapGesture(count: 2, perform: switchIfNeeded)
+        .help(branch.isCurrent ? branch.name : "Double-click or right-click to switch to \(branch.name)")
+        .contextMenu {
+            Button("Switch to Branch", action: switchIfNeeded)
+                .disabled(branch.isCurrent)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(branch.isCurrent ? "\(branch.name), current branch" : branch.name)
+        .accessibilityHint(branch.isCurrent ? "" : "Switches to this branch")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction(.default, switchIfNeeded)
     }
 }
 
