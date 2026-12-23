@@ -102,6 +102,8 @@ private struct ShortcutRow: View {
     let onDelete: () -> Void
 
     @State private var hovering = false
+    /// Why the template was refused the last time it was clicked, shown under the row.
+    @State private var refusal: String?
 
     private var expanded: Bool { expandedID == shortcut.id }
     private var hasInputs: Bool { !ShortcutTemplate.inputs(in: shortcut.template).isEmpty }
@@ -146,6 +148,15 @@ private struct ShortcutRow: View {
                 Button("Delete", role: .destructive, action: onDelete)
             }
 
+            if let refusal {
+                Text(refusal)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 8)
+                    .padding(.top, 2)
+            }
+
             if expanded {
                 ShortcutForm(shortcut: shortcut, model: model) {
                     setExpanded(nil)
@@ -157,6 +168,12 @@ private struct ShortcutRow: View {
     }
 
     private func activate() {
+        // A template can be refused after it was saved (for example by a newer rule). Say why, do not fail silently.
+        if let reason = ShortcutTemplate.unsafeReason(in: shortcut.template) {
+            refusal = reason
+            return
+        }
+        refusal = nil
         if hasInputs {
             setExpanded(expanded ? nil : shortcut.id)
         } else if let command = ShortcutTemplate.command(shortcut.template, values: [:]) {

@@ -48,6 +48,8 @@ struct SidebarGitView: View {
         }
         .onChange(of: controlActive) { active in windowIsKey = active == .key }
         .task(id: Trigger(pwd: model.pwd, count: refreshCount)) {
+            // An error belongs to the folder and action it came from, so a new folder or refresh clears it.
+            message = nil
             await reload(countAll: true)
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(5))
