@@ -1057,7 +1057,9 @@ class AppDelegate: NSObject,
     }
 
     @IBAction func checkForUpdates(_ sender: Any?) {
-        updateController.checkForUpdates()
+        // Sparkle's feed is official Ghostty's and would replace this fork with it.
+        guard let url = URL(string: "https://github.com/WebLJ-si/Ghostty-Plus/releases") else { return }
+        NSWorkspace.shared.open(url)
     }
 
     @IBAction func newWindow(_ sender: Any?) {
