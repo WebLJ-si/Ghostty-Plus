@@ -1226,8 +1226,22 @@ extension AppDelegate {
         TabRecovery.shared.restore(ghostty)
     }
 
+    /// Every open tab, one section per window, then Restore Closed Tabs when there are any.
     @MainActor
     private func addDockTabs() {
+        let current = NSApp.orderedWindows.first { $0.windowController is TerminalController }
+        let selected = current?.tabGroup?.selectedWindow ?? current
+        for group in TabRecovery.windows() {
+            dockMenu.addItem(.separator())
+            for window in group {
+                let title = SidebarModel.describe(window, tmuxClients: TabRecovery.shared.tmuxClients).title
+                let item = NSMenuItem(title: title, action: #selector(focusDockTab(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = ObjectIdentifier(window)
+                item.state = window == selected ? .on : .off
+                dockMenu.addItem(item)
+            }
+        }
         if TabRecovery.shared.canRestore {
             dockMenu.addItem(.separator())
             let item = NSMenuItem(title: "Restore Closed Tabs",
@@ -1235,6 +1249,16 @@ extension AppDelegate {
             item.target = self
             dockMenu.addItem(item)
         }
+    }
+
+    @MainActor
+    @objc private func focusDockTab(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? ObjectIdentifier,
+              let window = TabRecovery.windows().joined().first(where: { ObjectIdentifier($0) == id })
+        else { return }
+        NSApp.activate(ignoringOtherApps: true)
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        window.makeKeyAndOrderFront(nil)
     }
 
     private func reloadDockMenu() {
