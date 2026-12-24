@@ -30,7 +30,7 @@ struct GitRepoTests {
     /// A repository with one commit on `main`. Returns its canonical path.
     private func makeRepo() throws -> String {
         let made = FileManager.default.temporaryDirectory
-            .appendingPathComponent("ghostly-git-\(UUID().uuidString)", isDirectory: true).path
+            .appendingPathComponent("ghostty-git-\(UUID().uuidString)", isDirectory: true).path
         try FileManager.default.createDirectory(atPath: made, withIntermediateDirectories: true)
         _ = try git(["init", "-q"], in: made)
         try "one\n".write(toFile: made + "/a.txt", atomically: true, encoding: .utf8)
@@ -122,7 +122,7 @@ struct GitRepoTests {
 
     @Test func snapshotOfPlainFolderIsNil() throws {
         let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("ghostly-plain-\(UUID().uuidString)", isDirectory: true).path
+            .appendingPathComponent("ghostty-plain-\(UUID().uuidString)", isDirectory: true).path
         try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(atPath: dir) }
         #expect(GitRepo.snapshot(at: dir) == nil)
@@ -221,7 +221,7 @@ struct GitRepoTests {
     }
 
     private func markerPath() -> String {
-        FileManager.default.temporaryDirectory.appendingPathComponent("ghostly-marker-\(UUID().uuidString)").path
+        FileManager.default.temporaryDirectory.appendingPathComponent("ghostty-marker-\(UUID().uuidString)").path
     }
 
     @Test func statusNeverRunsRepoFilterDriver() throws {

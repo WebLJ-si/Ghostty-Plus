@@ -1,4 +1,4 @@
-// Renders the Ghostly+ app icon (ghost + plus) and the plus-only comparison.
+// Renders the Ghostty+ app icon (ghost + plus) and the plus-only comparison.
 // Run from anywhere: swift images/icons/make_icon.swift
 import CoreGraphics
 import Foundation
@@ -85,8 +85,8 @@ let plusMain = CGPoint(x: 735, y: 325)
 let plusAlone = CGPoint(x: 512, y: 512)
 
 // Preview variants
-save(render(size: 1024, tile: true, withGhost: true, plusCenter: plusMain, plusHalf: 120, plusThick: 86), "images/icons/ghostly-plus.png")
-save(render(size: 1024, tile: true, withGhost: false, plusCenter: plusAlone, plusHalf: 290, plusThick: 150), "images/icons/ghostly-plus-only.png")
+save(render(size: 1024, tile: true, withGhost: true, plusCenter: plusMain, plusHalf: 120, plusThick: 86), "images/icons/ghostty-plus.png")
+save(render(size: 1024, tile: true, withGhost: false, plusCenter: plusAlone, plusHalf: 290, plusThick: 150), "images/icons/ghostty-plus-only.png")
 
 // App icon imageset (tile with margins)
 let set = "macos/Assets.xcassets/AppIconImage.imageset/"
@@ -95,4 +95,4 @@ save(render(size: 512, tile: true, withGhost: true, plusCenter: plusMain, plusHa
 save(render(size: 256, tile: true, withGhost: true, plusCenter: plusMain, plusHalf: 120, plusThick: 86), set + "macOS-AppIcon-256px-128pt@2x.png")
 
 // Icon Composer layer: full-bleed, no tile and no margin (Icon Composer applies the mask and the charcoal fill)
-save(render(size: 1024, tile: false, withGhost: true, plusCenter: plusMain, plusHalf: 120, plusThick: 86), "images/Ghostty.icon/Assets/ghostly-plus.png")
+save(render(size: 1024, tile: false, withGhost: true, plusCenter: plusMain, plusHalf: 120, plusThick: 86), "images/Ghostty.icon/Assets/ghostty-plus.png")

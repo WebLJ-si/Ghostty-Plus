@@ -12,12 +12,12 @@
           "fill" : "automatic",
           "glass" : false,
           "hidden" : false,
-          "image-name" : "ghostly-plus.png",
-          "name" : "Ghostly+"
+          "image-name" : "ghostty-plus.png",
+          "name" : "Ghostty+"
         }
       ],
       "lighting" : "individual",
-      "name" : "Ghostly+",
+      "name" : "Ghostty+",
       "shadow" : {
         "kind" : "neutral",
         "opacity" : 0.3

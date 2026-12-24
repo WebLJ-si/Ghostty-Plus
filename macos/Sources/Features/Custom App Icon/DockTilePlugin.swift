@@ -12,7 +12,7 @@ class DockTilePlugin: NSObject, NSDockTilePlugIn {
     #if DEBUG
     private let ghosttyUserDefaults = UserDefaults(suiteName: "com.mitchellh.ghostty.debug")
     #else
-    private let ghosttyUserDefaults = UserDefaults(suiteName: "si.weblj.ghostlyplus")
+    private let ghosttyUserDefaults = UserDefaults(suiteName: "si.weblj.ghosttyplus")
     #endif
 
     private var iconChangeObserver: Any?

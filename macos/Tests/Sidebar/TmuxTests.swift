@@ -4,7 +4,7 @@ import Testing
 
 struct TmuxTests {
     /// Private server for the round trip. Never the user's default server.
-    private static let socket = "ghostlytest"
+    private static let socket = "ghosttytest"
 
     /// Runs tmux on the private socket to build fixtures. Output is discarded so a
     /// server forked by new-session cannot hold a pipe open.
@@ -149,8 +149,8 @@ struct TmuxTests {
 
     @Test(.enabled(if: Tmux.executable != nil))
     func socketAppearsInCommands() throws {
-        let line = try #require(Tmux.attachCommand(id: "$1", socket: "ghostlytest"))
-        #expect(line.contains("-L 'ghostlytest' attach-session -t '$1'"))
+        let line = try #require(Tmux.attachCommand(id: "$1", socket: "ghosttytest"))
+        #expect(line.contains("-L 'ghosttytest' attach-session -t '$1'"))
     }
 
     // MARK: - Round trip on a private server
@@ -163,7 +163,7 @@ struct TmuxTests {
         // No server yet: empty, not an error.
         #expect(Tmux.sessions(socket: Self.socket).isEmpty)
 
-        let name = "ghostly test"
+        let name = "ghostty test"
         #expect(tmux(["new-session", "-d", "-s", name, "-c", "/private/tmp"]) == 0)
 
         let listed = Tmux.sessions(socket: Self.socket)

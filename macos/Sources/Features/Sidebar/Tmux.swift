@@ -71,13 +71,13 @@ enum Tmux {
     static func newSessionCommand(name: String, socket: String?) -> String? {
         guard let tmux = tmuxCommand(socket: socket) else { return nil }
         if name.isEmpty {
-            return "if [ -n \"$TMUX\" ]; then ghostly_tmux_id=$(\(tmux) new-session -d -P -F '#{session_id}') "
-                + "&& \(tmux) switch-client -t \"$ghostly_tmux_id\"; else \(tmux) new-session; fi"
+            return "if [ -n \"$TMUX\" ]; then ghostty_tmux_id=$(\(tmux) new-session -d -P -F '#{session_id}') "
+                + "&& \(tmux) switch-client -t \"$ghostty_tmux_id\"; else \(tmux) new-session; fi"
         }
         guard isValidNewName(name) else { return nil }
         let target = shellQuote(name)
-        return "if [ -n \"$TMUX\" ]; then ghostly_tmux_id=$(\(tmux) new-session -d -P -F '#{session_id}' -s \(target)) "
-            + "&& \(tmux) switch-client -t \"$ghostly_tmux_id\"; else \(tmux) new-session -s \(target); fi"
+        return "if [ -n \"$TMUX\" ]; then ghostty_tmux_id=$(\(tmux) new-session -d -P -F '#{session_id}' -s \(target)) "
+            + "&& \(tmux) switch-client -t \"$ghostty_tmux_id\"; else \(tmux) new-session -s \(target); fi"
     }
 
     private static let paneEnd = "end"
