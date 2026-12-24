@@ -69,6 +69,7 @@ struct SidebarView: View {
             case .folders: SidebarFoldersView(model: model, store: store)
             case .shortcuts: SidebarShortcutsView(model: model)
             case .git: SidebarGitView(model: model)
+            case .tmux: SidebarTmuxView(model: model)
             }
         }
         .id(store.panel)
