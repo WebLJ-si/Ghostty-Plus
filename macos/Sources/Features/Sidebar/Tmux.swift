@@ -106,7 +106,9 @@ enum Tmux {
             guard line.hasSuffix("\t" + paneEnd) else { continue }
             let f = line.dropLast(paneEnd.count + 1).split(separator: "\t", maxSplits: 4, omittingEmptySubsequences: false)
             guard f.count == 5, let index = result.firstIndex(where: { $0.id == String(f[0]) }) else { continue }
-            let command = String(f[3])
+            // Claude Code's binary is named after its version, so tmux reports e.g. "2.1.357".
+            let isClaude = f[3].split(separator: ".").count == 3 && f[3].allSatisfy { $0.isNumber || $0 == "." }
+            let command = isClaude ? "claude" : String(f[3])
             if !command.isEmpty, !result[index].commands.contains(command) {
                 result[index].commands.append(command)
             }
