@@ -5,7 +5,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-if [ ! -d macos/GhosttyKit.xcframework ] || [ -n "${REBUILD_CORE:-}" ]; then
+# The locale folder is missing if an earlier core build stopped half way.
+if [ ! -d macos/GhosttyKit.xcframework ] || [ ! -d zig-out/share/locale ] || [ -n "${REBUILD_CORE:-}" ]; then
   command -v msgfmt >/dev/null || { echo "msgfmt not found. Install it with: brew install gettext" >&2; exit 1; }
   "${ZIG:-zig}" build -Demit-macos-app=false -Doptimize=ReleaseFast -Dxcframework-target=native
 fi
