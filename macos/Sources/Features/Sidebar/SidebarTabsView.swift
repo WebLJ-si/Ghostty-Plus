@@ -85,8 +85,12 @@ struct SidebarTabsView: View {
                             } onCloseOthers: {
                                 model.closeOtherTabs(tab: tab.id)
                             }
+                            .modifier(SidebarReorderRow(type: .sidebarTab, key: SidebarModel.dragKey(tab.id)) {
+                                model.moveTab(dragKey: $0, before: tab.id)
+                            })
                             .transition(.opacity)
                         }
+                        SidebarReorderEnd(type: .sidebarTab) { model.moveTab(dragKey: $0, before: nil) }
                     }
                     .padding(.horizontal, 6)
                     .padding(.bottom, 8)
@@ -233,23 +237,25 @@ private struct TabRow: View {
             .frame(width: 18, height: 18)
             .accessibilityHidden(true)
 
-            Button(action: onSelect) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(tab.title)
+            // Not a Button: a Button swallows the mouse-down, so the row could not be dragged.
+            VStack(alignment: .leading, spacing: 1) {
+                Text(tab.title)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                if let pwd = tab.pwd {
+                    Text((pwd as NSString).abbreviatingWithTildeInPath)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                         .lineLimit(1)
-                        .truncationMode(.tail)
-                    if let pwd = tab.pwd {
-                        Text((pwd as NSString).abbreviatingWithTildeInPath)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    }
+                        .truncationMode(.middle)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .onTapGesture(perform: onSelect)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+            .accessibilityAction(.default, onSelect)
 
             if tab.isZoomed {
                 Image(systemName: "arrow.up.left.and.arrow.down.right")

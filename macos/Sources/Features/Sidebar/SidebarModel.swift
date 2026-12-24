@@ -149,6 +149,40 @@ final class SidebarModel: ObservableObject {
         window(for: tab)?.makeKeyAndOrderFront(nil)
     }
 
+    /// The drag key of a tab row.
+    static func dragKey(_ tab: SidebarTab.ID) -> String { String(tab.hashValue) }
+
+    /// Moves the native window tab dragged as `key` before `target`, or to the end when nil.
+    /// The selected tab stays selected. Keys of other windows' tabs are ignored.
+    func moveTab(dragKey key: String, before target: SidebarTab.ID?) {
+        let windows = tabWindows
+        let ids = windows.map(ObjectIdentifier.init)
+        guard let tabGroup = controller?.window?.tabGroup, let selected = tabGroup.selectedWindow,
+              let id = ids.first(where: { Self.dragKey($0) == key }),
+              let order = SidebarReorder.moving(ids, id, before: target),
+              let from = ids.firstIndex(of: id), let to = order.firstIndex(of: id) else { return }
+
+        NSAnimationContext.beginGrouping()
+        NSAnimationContext.current.duration = 0
+        if windows[from] != selected {
+            tabGroup.removeWindow(windows[from])
+            windows[to].addTabbedWindowSafely(windows[from], ordered: to < from ? .below : .above)
+        } else {
+            // Removing the selected tab makes AppKit briefly show a neighbor (and glitches the
+            // macOS 26 titlebar tabs), so move the tabs it passes to its other side instead.
+            let passed = to < from ? windows[to..<from].reversed() : Array(windows[(from + 1)...to])
+            for window in passed {
+                tabGroup.removeWindow(window)
+                selected.addTabbedWindowSafely(window, ordered: to < from ? .above : .below)
+            }
+        }
+        selected.makeKeyAndOrderFront(nil)
+        NSAnimationContext.endGrouping()
+
+        controller?.relabelTabs()
+        refresh()
+    }
+
     func close(tab: SidebarTab.ID) {
         (window(for: tab)?.windowController as? TerminalController)?.closeTab(nil)
     }
