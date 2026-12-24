@@ -153,6 +153,12 @@ struct TmuxTests {
         #expect(line.contains("-L 'ghosttytest' attach-session -t '$1'"))
     }
 
+    @Test(.enabled(if: Tmux.executable != nil))
+    func newSessionCommandInFolder() throws {
+        let line = try #require(Tmux.newSessionCommand(name: "w", folder: "/a/it's #1", socket: nil))
+        #expect(line.contains("-s 'w' -c '/a/it'\\''s ##1'"))
+    }
+
     // MARK: - Round trip on a private server
 
     @Test(.enabled(if: Tmux.executable != nil))

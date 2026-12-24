@@ -41,7 +41,9 @@ enum Tmux {
 
     /// Shell line that starts a new session, optionally with a name.
     /// Inside tmux it creates the session detached and switches the client to it.
-    static func newSessionCommand(name: String) -> String? { newSessionCommand(name: name, socket: nil) }
+    static func newSessionCommand(name: String, folder: String? = nil) -> String? {
+        newSessionCommand(name: name, folder: folder, socket: nil)
+    }
 
     // MARK: - Internals (socket is injectable so tests use a private server)
 
@@ -68,16 +70,18 @@ enum Tmux {
             + "else \(tmux) attach-session -t \(target); fi"
     }
 
-    static func newSessionCommand(name: String, socket: String?) -> String? {
+    static func newSessionCommand(name: String, folder: String? = nil, socket: String?) -> String? {
         guard let tmux = tmuxCommand(socket: socket) else { return nil }
+        // tmux expands formats in -c, so a "#" in the path is doubled.
+        let start = folder.map { " -c " + shellQuote($0.replacingOccurrences(of: "#", with: "##")) } ?? ""
         if name.isEmpty {
-            return "if [ -n \"$TMUX\" ]; then ghostty_tmux_id=$(\(tmux) new-session -d -P -F '#{session_id}') "
-                + "&& \(tmux) switch-client -t \"$ghostty_tmux_id\"; else \(tmux) new-session; fi"
+            return "if [ -n \"$TMUX\" ]; then ghostty_tmux_id=$(\(tmux) new-session -d -P -F '#{session_id}'\(start)) "
+                + "&& \(tmux) switch-client -t \"$ghostty_tmux_id\"; else \(tmux) new-session\(start); fi"
         }
         guard isValidNewName(name) else { return nil }
         let target = shellQuote(name)
-        return "if [ -n \"$TMUX\" ]; then ghostty_tmux_id=$(\(tmux) new-session -d -P -F '#{session_id}' -s \(target)) "
-            + "&& \(tmux) switch-client -t \"$ghostty_tmux_id\"; else \(tmux) new-session -s \(target); fi"
+        return "if [ -n \"$TMUX\" ]; then ghostty_tmux_id=$(\(tmux) new-session -d -P -F '#{session_id}' -s \(target)\(start)) "
+            + "&& \(tmux) switch-client -t \"$ghostty_tmux_id\"; else \(tmux) new-session -s \(target)\(start); fi"
     }
 
     private static let paneEnd = "end"

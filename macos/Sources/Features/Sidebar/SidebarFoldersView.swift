@@ -21,6 +21,18 @@ struct SidebarFoldersView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
+            if model.tmuxPick != nil {
+                HStack(spacing: 6) {
+                    Text("Click a folder to start tmux in it")
+                        .font(.callout.weight(.semibold))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 4)
+                    Button("Cancel") { model.tmuxPick = nil }
+                        .controlSize(.small)
+                }
+                .padding(.horizontal, 12)
+            }
+
             Button(action: browse) {
                 Label("Browse…", systemImage: "folder")
                     .frame(maxWidth: .infinity)
@@ -36,7 +48,7 @@ struct SidebarFoldersView: View {
                 .accessibilityLabel("Filter recent folders")
                 // Return enters the first match, Esc clears the filter and returns to the terminal.
                 .onSubmit {
-                    if let first = filtered.first { model.changeDirectory(to: first) }
+                    if let first = filtered.first { open(first) }
                 }
                 .onExitCommand {
                     filter = ""
@@ -63,6 +75,7 @@ struct SidebarFoldersView: View {
                                 path: path,
                                 pinned: store.isPinned(folder: path),
                                 missing: missing.contains(path),
+                                open: { open(path) },
                                 togglePin: { store.togglePin(folder: path) }
                             )
                             .transition(.opacity)
@@ -76,6 +89,8 @@ struct SidebarFoldersView: View {
         .padding(.vertical, 4)
         .animation(animation, value: filtered)
         .task(id: store.recentFolders) { await checkExistence() }
+        // Leaving the panel ends the pick.
+        .onDisappear { model.tmuxPick = nil }
     }
 
     private func emptyState(_ text: String) -> some View {
@@ -88,6 +103,20 @@ struct SidebarFoldersView: View {
             .padding(.top, 24)
     }
 
+    /// Starts the pending tmux session in `path`, or cd's there when none is pending.
+    private func open(_ path: String) {
+        guard let name = model.tmuxPick else {
+            model.changeDirectory(to: path)
+            return
+        }
+        guard !missing.contains(path), model.newTmuxSession(name: name, folder: path) else {
+            NSSound.beep()
+            return
+        }
+        model.tmuxPick = nil
+        withAnimation(reduceMotion ? SidebarMotion.fade : SidebarMotion.select) { store.panel = .tmux }
+    }
+
     private func clear() {
         withAnimation(animation) { store.clearRecents() }
     }
@@ -96,7 +125,7 @@ struct SidebarFoldersView: View {
     /// a directory is cd'ed into and a file's escaped path is inserted, as the other panels do.
     private func browse() {
         let panel = NSOpenPanel()
-        panel.canChooseFiles = true
+        panel.canChooseFiles = model.tmuxPick == nil
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
         panel.directoryURL = model.pwd.map { URL(fileURLWithPath: $0, isDirectory: true) }
@@ -115,7 +144,7 @@ struct SidebarFoldersView: View {
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) else { return }
         if isDirectory.boolValue {
-            model.changeDirectory(to: path)
+            open(path)
         } else {
             model.insert(path: path)
         }
@@ -136,6 +165,7 @@ private struct FolderRow: View {
     let path: String
     let pinned: Bool
     let missing: Bool
+    let open: () -> Void
     let togglePin: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -165,13 +195,13 @@ private struct FolderRow: View {
                 Spacer(minLength: 0)
             }
             .contentShape(Rectangle())
-            .onTapGesture { model.changeDirectory(to: path) }
+            .onTapGesture(perform: open)
             .help(missing ? "\(path) (no longer exists)" : path)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(name)
             .accessibilityValue(parent)
             .accessibilityAddTraits(.isButton)
-            .accessibilityAction(.default) { model.changeDirectory(to: path) }
+            .accessibilityAction(.default, open)
 
             HStack(spacing: 2) {
                 hoverButton(pinned ? "pin.fill" : "pin", pinned ? "Unpin" : "Pin", togglePin)

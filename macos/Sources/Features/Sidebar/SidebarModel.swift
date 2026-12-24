@@ -31,6 +31,8 @@ final class SidebarModel: ObservableObject {
     @Published var tabs: [SidebarTab] = []
     /// Working directory of the focused terminal, if known.
     @Published var pwd: String?
+    /// Set while the Folders panel is picking the folder for a new tmux session with this name.
+    @Published var tmuxPick: String?
 
     /// Weak so that a closed window is not kept alive by its sidebar.
     weak var controller: TerminalController?
@@ -126,12 +128,19 @@ final class SidebarModel: ObservableObject {
         _ = TerminalController.newTab(controller.ghostty, from: window, withBaseConfig: config)
     }
 
+    /// Starts a tmux session in a new tab, optionally in `folder`. False when that is not possible.
+    func newTmuxSession(name: String, folder: String? = nil) -> Bool {
+        guard let line = Tmux.newSessionCommand(name: name, folder: folder) else { return false }
+        return newTab(running: line, folder: folder)
+    }
+
     /// Open a new tab whose shell runs `line` at once (for example a tmux attach). False if the line is unsafe.
     @discardableResult
-    func newTab(running line: String) -> Bool {
+    func newTab(running line: String, folder: String? = nil) -> Bool {
         guard let controller, let window = controller.window,
               !Ghostty.Shell.containsControlCharacters(line) else { return false }
         var config = Ghostty.SurfaceConfiguration()
+        config.workingDirectory = folder
         config.initialInput = line + "\n"
         _ = TerminalController.newTab(controller.ghostty, from: window, withBaseConfig: config)
         return true

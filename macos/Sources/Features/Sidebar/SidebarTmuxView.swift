@@ -23,6 +23,7 @@ struct SidebarTmuxView: View {
     @Environment(\.controlActiveState) private var controlActive
 
     private static let notInstalled = "tmux is not installed."
+    private static let badName = "Use letters, numbers, spaces, - and _ in the name."
 
     var body: some View {
         VStack(spacing: 0) {
@@ -132,6 +133,8 @@ struct SidebarTmuxView: View {
                 .onAppear { DispatchQueue.main.async { nameFocused = true } }
             HStack(spacing: 6) {
                 Button("Create", action: create)
+                Button("In Folder…", action: pickFolder)
+                    .help("Pick the folder in the Folders panel")
                 Button("Cancel", action: cancelCreate)
                     .keyboardShortcut(.cancelAction)
             }
@@ -171,11 +174,15 @@ struct SidebarTmuxView: View {
     private func create() {
         message = nil
         let name = newName.trimmingCharacters(in: .whitespaces)
-        guard let line = Tmux.newSessionCommand(name: name) else {
+        guard Tmux.executable != nil else {
             message = Self.notInstalled
             return
         }
-        guard model.newTab(running: line) else {
+        guard name.isEmpty || Tmux.isValidNewName(name) else {
+            message = Self.badName
+            return
+        }
+        guard model.newTmuxSession(name: name) else {
             message = "Could not open a tab for the new session."
             return
         }
@@ -185,6 +192,20 @@ struct SidebarTmuxView: View {
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(800))
             refresh()
+        }
+    }
+
+    /// Moves to the Folders panel; clicking a folder there starts the session in it.
+    private func pickFolder() {
+        let name = newName.trimmingCharacters(in: .whitespaces)
+        guard name.isEmpty || Tmux.isValidNewName(name) else {
+            message = Self.badName
+            return
+        }
+        message = nil
+        model.tmuxPick = name
+        withAnimation(reduceMotion ? SidebarMotion.fade : SidebarMotion.select) {
+            SidebarStore.shared.panel = .folders
         }
     }
 
