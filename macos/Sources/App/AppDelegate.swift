@@ -253,6 +253,15 @@ class AppDelegate: NSObject,
             viewMenu.addItem(item)
         }
 
+        if let fileMenu = NSApp.mainMenu?.item(withTitle: "File")?.submenu {
+            let item = NSMenuItem(title: "Restore Closed Tabs",
+                                  action: #selector(restoreClosedTabs(_:)), keyEquivalent: "")
+            item.target = self
+            fileMenu.addItem(.separator())
+            fileMenu.addItem(item)
+        }
+        MainActor.assumeIsolated { TabRecovery.shared.start() }
+
         // Check if secure input was enabled when we last quit.
         if UserDefaults.ghostty.bool(forKey: "SecureInput") != SecureInput.shared.enabled {
             toggleSecureInput(self)
@@ -1205,8 +1214,27 @@ class AppDelegate: NSObject,
 
 extension AppDelegate {
     /// This is called for the dock right-click menu.
+    @MainActor
     func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
+        reloadDockMenu()
+        addDockTabs()
         return dockMenu
+    }
+
+    @MainActor
+    @objc func restoreClosedTabs(_ sender: Any?) {
+        TabRecovery.shared.restore(ghostty)
+    }
+
+    @MainActor
+    private func addDockTabs() {
+        if TabRecovery.shared.canRestore {
+            dockMenu.addItem(.separator())
+            let item = NSMenuItem(title: "Restore Closed Tabs",
+                                  action: #selector(restoreClosedTabs(_:)), keyEquivalent: "")
+            item.target = self
+            dockMenu.addItem(item)
+        }
     }
 
     private func reloadDockMenu() {
@@ -1394,6 +1422,9 @@ extension AppDelegate {
 extension AppDelegate: NSMenuItemValidation {
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
+        case #selector(restoreClosedTabs(_:)):
+            return MainActor.assumeIsolated { TabRecovery.shared.canRestore }
+
         case #selector(setAsDefaultTerminal(_:)):
             return NSWorkspace.shared.defaultTerminal != Bundle.main.bundleURL
 

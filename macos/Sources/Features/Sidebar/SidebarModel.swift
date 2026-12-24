@@ -100,41 +100,49 @@ final class SidebarModel: ObservableObject {
         let selected = window.tabGroup?.selectedWindow ?? window
         var hasTmux = false
         let newTabs = tabWindows.map { w in
+            let tab = Self.describe(w, tmuxClients: tmuxClients)
+            if tab.command == "tmux" { hasTmux = true }
             let terminal = w.windowController as? TerminalController
-            let view = terminal?.focusedSurface
-            let pid = view?.surfaceModel?.foregroundPID.map { Int($0) }
-            let command = pid.flatMap(Self.processName) ?? ""
-            if command == "tmux" { hasTmux = true }
-            let session = command == "tmux" ? pid.flatMap { tmuxClients[$0] } : nil
-            var agent = view.flatMap(AgentTool.running(in:))
-            var title = w.title
-            if let session {
-                agent = TabLabel.program(session.command).flatMap(AgentTool.init(rawValue:))
-                title = session.label
-            } else if let agent {
-                title = TabLabel.make(command: agent.rawValue, paneTitle: view?.title ?? "",
-                                      sessionName: nil, folder: view?.pwd)
-            } else if TabLabel.shells.contains(command), command != "tmux", let pwd = view?.pwd {
-                title = TabLabel.make(command: command, paneTitle: "", sessionName: nil, folder: pwd)
-            }
-            // A name the user gave the tab always wins.
-            if terminal?.titleOverride != nil { title = w.title }
             return SidebarTab(
                 id: ObjectIdentifier(w),
-                title: title,
-                pwd: session?.path ?? view?.pwd,
+                title: tab.title,
+                pwd: tab.folder,
                 isSelected: w == selected,
-                canSplit: (w.windowController as? TerminalController)?.focusedSurface != nil,
-                isSplit: (w.windowController as? TerminalController)?.surfaceTree.isSplit ?? false,
+                canSplit: terminal?.focusedSurface != nil,
+                isSplit: terminal?.surfaceTree.isSplit ?? false,
                 tabColor: (w as? TerminalWindow)?.tabColor ?? .none,
-                isZoomed: (w.windowController as? TerminalController)?.surfaceTree.isZoomed ?? false,
-                agent: agent
+                isZoomed: terminal?.surfaceTree.isZoomed ?? false,
+                agent: tab.agent
             )
         }
         let newPwd = controller?.focusedSurface?.pwd
         if tabs != newTabs { tabs = newTabs }
         if pwd != newPwd { pwd = newPwd }
         if hasTmux { readTmux() }
+    }
+
+    /// How a tab is named everywhere: sidebar, Dock menu and tab recovery.
+    static func describe(_ window: NSWindow, tmuxClients: [Int: TmuxSession])
+        -> (title: String, folder: String?, agent: AgentTool?, command: String, session: TmuxSession?) {
+        let terminal = window.windowController as? TerminalController
+        let view = terminal?.focusedSurface
+        let pid = view?.surfaceModel?.foregroundPID.map { Int($0) }
+        let command = pid.flatMap(Self.processName) ?? ""
+        let session = command == "tmux" ? pid.flatMap { tmuxClients[$0] } : nil
+        var agent = view.flatMap(AgentTool.running(in:))
+        var title = window.title
+        if let session {
+            agent = TabLabel.program(session.command).flatMap(AgentTool.init(rawValue:))
+            title = session.label
+        } else if let agent {
+            title = TabLabel.make(command: agent.rawValue, paneTitle: view?.title ?? "",
+                                  sessionName: nil, folder: view?.pwd)
+        } else if TabLabel.shells.contains(command), command != "tmux", let pwd = view?.pwd {
+            title = TabLabel.make(command: command, paneTitle: "", sessionName: nil, folder: pwd)
+        }
+        // A name the user gave the tab always wins.
+        if terminal?.titleOverride != nil { title = window.title }
+        return (title, session?.path ?? view?.pwd, agent, command, session)
     }
 
     /// Reads off the main thread, at most every 2 seconds. The next refresh uses the result.

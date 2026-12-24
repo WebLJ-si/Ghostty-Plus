@@ -118,6 +118,8 @@ struct SidebarTabsView: View {
             ForEach(AgentTool.allCases.filter(\.isInstalled), id: \.self) { tool in
                 Button(tool.title) { model.newTab(running: tool.command, folder: model.pwd) }
             }
+            Divider()
+            Button("Restore Closed Tabs") { (NSApp.delegate as? AppDelegate)?.restoreClosedTabs(nil) }
         } label: {
             Image(systemName: "chevron.down")
                 .font(.caption)
