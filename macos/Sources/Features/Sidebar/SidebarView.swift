@@ -176,12 +176,10 @@ struct SidebarHost<Content: View>: View {
     @ObservedObject private var store = SidebarStore.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let content: Content
-    @StateObject private var agents: AgentPaneModel
 
     init(model: SidebarModel, @ViewBuilder content: () -> Content) {
         self.model = model
         self.content = content()
-        _agents = StateObject(wrappedValue: AgentPaneModel(controller: model.controller))
     }
 
     var body: some View {
@@ -201,7 +199,6 @@ struct SidebarHost<Content: View>: View {
                     .disabled(!store.isVisible)
                     .accessibilityHidden(!store.isVisible)
                 content
-                AgentPaneView(pane: agents, available: proxy.size.width - (store.isVisible ? width : 0))
             }
         }
     }

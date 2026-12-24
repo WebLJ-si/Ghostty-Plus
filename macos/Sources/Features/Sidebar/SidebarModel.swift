@@ -85,7 +85,7 @@ final class SidebarModel: ObservableObject {
                 isSplit: (w.windowController as? TerminalController)?.surfaceTree.isSplit ?? false,
                 tabColor: (w as? TerminalWindow)?.tabColor ?? .none,
                 isZoomed: (w.windowController as? TerminalController)?.surfaceTree.isZoomed ?? false,
-                agent: (w.windowController as? TerminalController)?.focusedSurface.flatMap(AgentPaneModel.tool(in:))
+                agent: (w.windowController as? TerminalController)?.focusedSurface.flatMap(AgentTool.running(in:))
             )
         }
         let newPwd = controller?.focusedSurface?.pwd
