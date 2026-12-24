@@ -1,12 +1,14 @@
 #!/bin/bash
 # Builds Ghostty+ and installs it to /Applications/Ghostty+.app.
 # DEST=/some/where/Ghostty+.app installs somewhere else.
-# Needs Xcode (with the Metal toolchain) and Zig 0.17 on PATH (or set ZIG=/path/to/zig).
+# Needs Xcode (with the Metal toolchain), gettext and Zig 0.17 on PATH (or set ZIG=/path/to/zig).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-[ -d macos/GhosttyKit.xcframework ] && [ -z "${REBUILD_CORE:-}" ] ||
+if [ ! -d macos/GhosttyKit.xcframework ] || [ -n "${REBUILD_CORE:-}" ]; then
+  command -v msgfmt >/dev/null || { echo "msgfmt not found. Install it with: brew install gettext" >&2; exit 1; }
   "${ZIG:-zig}" build -Demit-macos-app=false -Doptimize=ReleaseFast -Dxcframework-target=native
+fi
 
 xcodebuild -project macos/Ghostty.xcodeproj -scheme Ghostty -configuration ReleaseLocal \
   SYMROOT="$PWD/macos/build" -derivedDataPath "$PWD/macos/build/dd" ONLY_ACTIVE_ARCH=YES -quiet build
