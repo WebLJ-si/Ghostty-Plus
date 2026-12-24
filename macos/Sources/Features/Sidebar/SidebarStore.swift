@@ -23,9 +23,9 @@ struct Pin: Identifiable, Codable, Equatable {
 enum SidebarPanel: String, CaseIterable {
     case tabs = "Tabs"
     case folders = "Folders"
+    case tmux = "Tmux"
     case shortcuts = "Shortcuts"
     case git = "Git"
-    case tmux = "Tmux"
 
     var symbol: String {
         switch self {
@@ -33,7 +33,7 @@ enum SidebarPanel: String, CaseIterable {
         case .folders: "folder"
         case .shortcuts: "bolt"
         case .git: "arrow.triangle.branch"
-        case .tmux: "rectangle.split.3x1"
+        case .tmux: "square.stack.3d.up"
         }
     }
 }
