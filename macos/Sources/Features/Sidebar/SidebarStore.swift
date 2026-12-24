@@ -71,6 +71,11 @@ final class SidebarStore: ObservableObject {
         didSet { defaults.set(recentFolders, forKey: Keys.recentFolders) }
     }
 
+    /// tmux session names in the order the user dragged them into.
+    @Published var tmuxOrder: [String] = [] {
+        didSet { defaults.set(tmuxOrder, forKey: Keys.tmuxOrder) }
+    }
+
     private enum Keys {
         static let isVisible = "GhosttySidebar.isVisible"
         static let panel = "GhosttySidebar.panel"
@@ -78,6 +83,7 @@ final class SidebarStore: ObservableObject {
         static let colorCursor = "GhosttySidebar.pinColorCursor"
         static let recentFolders = "GhosttySidebar.recentFolders"
         static let width = "GhosttySidebar.width"
+        static let tmuxOrder = "GhosttySidebar.tmuxOrder"
         /// Pre-unification keys, read once by `migrateLegacyPins()` and then removed.
         static let legacyCommands = "GhosttySidebar.commands"
         static let legacyPinnedFolders = "GhosttySidebar.pinnedFolders"
@@ -95,6 +101,7 @@ final class SidebarStore: ObservableObject {
         }
         panel = defaults.string(forKey: Keys.panel).flatMap(SidebarPanel.init(rawValue:)) ?? .tabs
         colorCursor = defaults.integer(forKey: Keys.colorCursor)
+        tmuxOrder = defaults.stringArray(forKey: Keys.tmuxOrder) ?? []
         if defaults.object(forKey: Keys.width) != nil {
             width = Self.clamped(CGFloat(defaults.double(forKey: Keys.width)))
         }

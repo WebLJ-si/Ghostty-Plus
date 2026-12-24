@@ -5,6 +5,7 @@ import SwiftUI
 /// tmux calls block, so every read and kill runs on a utility task (see `refresh` and `kill`).
 struct SidebarTmuxView: View {
     @ObservedObject var model: SidebarModel
+    @ObservedObject private var store = SidebarStore.shared
 
     /// nil until the first read finishes.
     @State private var listing: TmuxListing?
@@ -96,12 +97,17 @@ struct SidebarTmuxView: View {
                     detail: "Press + to start one."
                 )
             } else {
+                let sessions = SidebarReorder.ordered(listing.sessions, by: store.tmuxOrder)
                 VStack(alignment: .leading, spacing: 2) {
-                    ForEach(listing.sessions) { session in
+                    ForEach(sessions) { session in
                         row(session)
+                            .modifier(SidebarReorderRow(type: .sidebarSession, key: session.name) {
+                                move($0, before: session.name, in: sessions)
+                            })
                     }
+                    SidebarReorderEnd(type: .sidebarSession) { move($0, before: nil, in: sessions) }
                 }
-                .animation(reduceMotion ? nil : SidebarMotion.select, value: listing)
+                .animation(reduceMotion ? nil : SidebarMotion.select, value: sessions)
             }
         } else {
             ProgressView()
@@ -213,6 +219,11 @@ struct SidebarTmuxView: View {
         withAnimation(reduceMotion ? nil : SidebarMotion.fade) { creating = false }
         newName = ""
         model.focusTerminal()
+    }
+
+    private func move(_ name: String, before target: String?, in sessions: [TmuxSession]) {
+        guard let names = SidebarReorder.moving(sessions.map(\.name), name, before: target) else { return }
+        store.tmuxOrder = names
     }
 
     private func attach(_ session: TmuxSession) {

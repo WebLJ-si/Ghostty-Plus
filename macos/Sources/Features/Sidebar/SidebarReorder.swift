@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 /// pins and text from elsewhere never land in the wrong list.
 extension UTType {
     static let sidebarTab = UTType(exportedAs: "com.mitchellh.ghostty.sidebarTab")
+    static let sidebarSession = UTType(exportedAs: "com.mitchellh.ghostty.sidebarSession")
 }
 
 enum SidebarReorder {
@@ -21,6 +22,14 @@ enum SidebarReorder {
             result.append(item)
         }
         return result == items ? nil : result
+    }
+
+    /// Sessions named in `names` first, in that order; the rest follow in their current order.
+    static func ordered(_ sessions: [TmuxSession], by names: [String]) -> [TmuxSession] {
+        let rank = Dictionary(names.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+        return sessions.enumerated()
+            .sorted { (rank[$0.element.name] ?? names.count, $0.offset) < (rank[$1.element.name] ?? names.count, $1.offset) }
+            .map(\.element)
     }
 
     fileprivate static func accept(_ providers: [NSItemProvider], type: UTType,
