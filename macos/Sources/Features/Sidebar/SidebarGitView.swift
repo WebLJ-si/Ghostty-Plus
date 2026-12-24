@@ -7,10 +7,11 @@ struct SidebarGitView: View {
     @ObservedObject var model: SidebarModel
 
     @State private var snapshot: GitRepo.Snapshot?
+    @State private var history: [GitGraphRow] = []
     @State private var loaded = false
     /// Bumped by the refresh button; restarts the reload loop immediately.
     @State private var refreshCount = 0
-    @State private var open: Set<String> = ["changes", "worktrees", "branches"]
+    @State private var open: Set<String> = ["changes", "history", "worktrees", "branches"]
 
     @State private var creating = false
     @State private var newName = ""
@@ -141,6 +142,7 @@ struct SidebarGitView: View {
         }
         if let snapshot {
             changesSection(snapshot)
+            historySection
             worktreesSection(snapshot)
             branchesSection(snapshot)
             if let message {
@@ -227,6 +229,12 @@ struct SidebarGitView: View {
                 Button("Diff") { model.run(command: "git diff") }
             }
             .controlSize(.small)
+        }
+    }
+
+    private var historySection: some View {
+        CollapsibleSection(title: "Tree", trailing: "\(history.count)", id: "history", open: $open) {
+            GitGraphList(rows: history) { model.run(command: $0) }
         }
     }
 
@@ -364,6 +372,7 @@ struct SidebarGitView: View {
     private func reload(countAll: Bool) async {
         guard let pwd = model.pwd else {
             snapshot = nil
+            history = []
             loaded = true
             return
         }
@@ -372,6 +381,13 @@ struct SidebarGitView: View {
         // Drop the result if the folder changed while git was running, or the panel went away.
         guard !Task.isCancelled, model.pwd == pwd else { return }
         if snapshot != result { snapshot = result }
+        // The 5 s timer skips the log; it is read on appear, folder change and Refresh.
+        if countAll {
+            let root = result?.root
+            let rows = await GitRepo.perform { root.map(GitGraph.read(root:)) ?? [] }
+            guard !Task.isCancelled, model.pwd == pwd else { return }
+            history = rows
+        }
         loaded = true
     }
 
