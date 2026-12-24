@@ -1,34 +1,63 @@
 # Ghostty+
 
-A macOS fork of [Ghostty](https://github.com/ghostty-org/ghostty) with a sidebar for tabs,
-folders, tmux sessions, saved commands and git.
+**[Ghostty](https://github.com/ghostty-org/ghostty) for macOS with a sidebar.** Keep your tabs,
+folders, tmux sessions, saved commands and git history next to the terminal.
 
-> **Unofficial fork.** Ghostty+ is not made or endorsed by the Ghostty project. Please report
-> Ghostty+ problems [here](https://github.com/WebLJ-si/Ghostty-Plus/issues), not upstream.
+**[Download for Apple Silicon](https://github.com/WebLJ-si/Ghostty-Plus/releases/latest)** ·
+[Build from source](#build-from-source) · [Report a problem](https://github.com/WebLJ-si/Ghostty-Plus/issues)
 
 ![The Ghostty+ sidebar: tabs, recent folders, shortcuts and the git panel](images/screenshots/sidebar.png)
 
-## What the fork adds
+> Ghostty+ is an unofficial fork. The Ghostty project does not make or endorse it, so please
+> report Ghostty+ problems here and not upstream.
 
-- **Tabs in the sidebar** instead of the native tab bar, with icons for Claude Code, Codex and
-  Antigravity, and a menu for common splits.
-- **Pins** for commands and folders, coloured and reorderable by drag and drop.
-- **Recent folders** with a filter, one-click "open in new tab" and a Finder browser.
-- **tmux panel** to see and open sessions.
-- **Shortcuts**: saved commands with inputs such as `{{name}}`, `{{name:file}}` or `{{name=value}}`,
-  previewed before they run.
-- **Git panel**: changes, a tree of every branch, and worktrees.
-- A resizable sidebar.
+## What you get
 
-Everything else is Ghostty. Its [documentation](https://ghostty.org/docs) and configuration apply.
+| Panel | What it does |
+| --- | --- |
+| **Tabs** | Vertical tabs in place of the tab bar, with icons for Claude Code, Codex and Antigravity and a menu for common splits. Pin commands and folders, give them colours and drag them into order. |
+| **Folders** | Your recent folders with a filter. Open one in a new tab, copy its path or show it in Finder. |
+| **Tmux** | Your tmux sessions. Attach to one in a new tab, start one or end one. Needs `tmux` installed. |
+| **Shortcuts** | Saved commands with fill-in fields, previewed before they run. |
+| **Git** | Changes, a tree of all branches and your worktrees for the current folder. |
+
+Show or hide the sidebar with <kbd>⌘</kbd><kbd>⇧</kbd><kbd>L</kbd> and drag its edge to resize it.
+Everything else is Ghostty: its [configuration and documentation](https://ghostty.org/docs) apply,
+and it reads your existing Ghostty config.
+
+### Shortcut fields
+
+Write a command once and fill in the changing parts when you run it:
+
+```sh
+git checkout -b {{branch}}
+ffmpeg -i {{video:file}} -vf scale={{width=1280}}:-2 out.mp4
+cd {{project:folder}} && npm run dev
+```
+
+`{{name}}` asks for text, `{{name:file}}` and `{{name:folder}}` open a chooser, and
+`{{name=value}}` starts with a default.
 
 ## Install
 
-There is no prebuilt download yet, so you build it yourself. You need:
+Needs macOS 13 or newer on Apple Silicon.
 
-- macOS 13 or newer
-- Xcode with the Metal toolchain
-- [Zig](https://ziglang.org/download/) 0.17
+1. Download `Ghostty-Plus-macos-arm64.zip` from the
+   [latest release](https://github.com/WebLJ-si/Ghostty-Plus/releases/latest) and unzip it.
+2. Move **Ghostty+** to your Applications folder and open it. macOS will block it, because the
+   app is not notarized by Apple.
+3. Open **System Settings → Privacy & Security**, scroll down and click **Open Anyway**.
+
+Only do this if you trust this repository. You can check the download against the SHA-256 in the
+release notes, or build it yourself.
+
+Ghostty+ installs next to the official Ghostty and does not replace it. It does not update itself:
+"Check for Updates…" opens the releases page. To uninstall, move the app to the Trash.
+
+## Build from source
+
+You need Xcode with the Metal toolchain, [Zig](https://ziglang.org/download/) 0.17 and gettext
+(`brew install gettext`).
 
 ```sh
 git clone https://github.com/WebLJ-si/Ghostty-Plus.git
@@ -36,30 +65,26 @@ cd Ghostty-Plus
 ./scripts/install-mac.sh
 ```
 
-The script builds the app and installs it to `/Applications/Ghostty+.app`. Run it again after
-`git pull` to update; set `REBUILD_CORE=1` if the Zig sources changed.
+The script builds the app and installs it to `/Applications/Ghostty+.app`. After a `git pull`, run
+it again (add `REBUILD_CORE=1` if the Zig sources changed). Run it from Terminal.app, not over SSH
+or inside tmux, and click **Always Allow** when `codesign` asks to use the local certificate the
+script creates. Use `CODESIGN_IDENTITY=-` to skip the certificate.
 
-### Folder permission prompts
+## Folder permission prompts
 
-macOS remembers your answers per code signature. By default the script creates a self-signed
-certificate called "Ghostty+ Local Signing" in your login keychain, so the answers survive updates.
-Click **Always Allow** when macOS asks whether `codesign` may use it. Run the script from
-Terminal.app, not over SSH or inside tmux.
+A terminal runs your commands, so macOS asks before they reach Desktop, Documents or Downloads.
+It remembers your answer until the app's signature changes, which happens with each new download.
+A build of your own with the local certificate keeps the answers across updates.
 
-- To skip the certificate, run `CODESIGN_IDENTITY=- ./scripts/install-mac.sh`. macOS will ask for
-  folder access again after each update.
-- To use your own certificate, set `CODESIGN_IDENTITY` to its name.
-- To stop the folder prompts altogether, you can add Ghostty+ under System Settings → Privacy &
-  Security → Full Disk Access. This gives the terminal, and everything you run in it, access to
-  all your files.
+To stop the prompts altogether, add Ghostty+ under **System Settings → Privacy & Security → Full
+Disk Access**. That gives the terminal, and everything you run in it, access to all your files.
 
-Automatic updates are off. "Check for Updates…" opens this repository's releases.
+## Contributing
 
-## Development
-
-See [HACKING.md](HACKING.md) for the upstream developer guide and [CONTRIBUTING.md](CONTRIBUTING.md)
-for how to send changes.
+Bug reports and pull requests are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). The sidebar
+lives in `macos/Sources/Features/Sidebar`, and [HACKING.md](HACKING.md) is Ghostty's developer guide.
 
 ## License
 
-MIT, see [LICENSE](LICENSE). Ghostty is © Mitchell Hashimoto and Ghostty contributors.
+[MIT](LICENSE). Ghostty is © Mitchell Hashimoto and Ghostty contributors; the Ghostty+ changes are
+© SvitOrSmt.
