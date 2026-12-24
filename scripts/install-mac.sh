@@ -1,5 +1,6 @@
 #!/bin/bash
 # Builds Ghostty+ and installs it to /Applications/Ghostty+.app.
+# DEST=/some/where/Ghostty+.app installs somewhere else.
 # Needs Xcode (with the Metal toolchain) and Zig 0.17 on PATH (or set ZIG=/path/to/zig).
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -33,8 +34,10 @@ codesign --force --deep --sign "$identity" --preserve-metadata=entitlements,flag
   exit 1
 }
 
+dest="${DEST:-/Applications/Ghostty+.app}"
+
 # Move the old app aside instead of deleting it, so a running copy keeps working.
-[ ! -e "/Applications/Ghostty+.app" ] || mv "/Applications/Ghostty+.app" "$(mktemp -d)/Ghostty+.app"
-ditto "$app" "/Applications/Ghostty+.app"
-codesign --verify --deep "/Applications/Ghostty+.app"
-echo "Installed /Applications/Ghostty+.app. Quit and reopen it if it was running."
+[ ! -e "$dest" ] || mv "$dest" "$(mktemp -d)/Ghostty+.app"
+ditto "$app" "$dest"
+codesign --verify --deep "$dest"
+echo "Installed $dest. Quit and reopen it if it was running."
