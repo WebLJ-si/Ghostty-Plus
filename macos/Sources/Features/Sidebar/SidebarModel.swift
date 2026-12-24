@@ -34,6 +34,10 @@ final class SidebarModel: ObservableObject {
     /// Set while the Folders panel is picking the folder for a new tmux session with this name.
     @Published var tmuxPick: String?
 
+    /// tmux session by client process id, re-read while a tab shows tmux.
+    private var tmuxClients: [Int: TmuxSession] = [:]
+    private var tmuxRead = Date.distantPast
+
     /// Weak so that a closed window is not kept alive by its sidebar.
     weak var controller: TerminalController?
 
@@ -77,22 +81,68 @@ final class SidebarModel: ObservableObject {
     func refresh() {
         guard let window = controller?.window else { return }
         let selected = window.tabGroup?.selectedWindow ?? window
+        var hasTmux = false
         let newTabs = tabWindows.map { w in
-            SidebarTab(
+            let terminal = w.windowController as? TerminalController
+            let view = terminal?.focusedSurface
+            let pid = view?.surfaceModel?.foregroundPID.map { Int($0) }
+            let command = pid.flatMap(Self.processName) ?? ""
+            if command == "tmux" { hasTmux = true }
+            let session = command == "tmux" ? pid.flatMap { tmuxClients[$0] } : nil
+            var agent = view.flatMap(AgentTool.running(in:))
+            var title = w.title
+            if let session {
+                agent = TabLabel.program(session.command).flatMap(AgentTool.init(rawValue:))
+                title = session.label
+            } else if let agent {
+                title = TabLabel.make(command: agent.rawValue, paneTitle: view?.title ?? "",
+                                      sessionName: nil, folder: view?.pwd)
+            } else if TabLabel.shells.contains(command), command != "tmux", let pwd = view?.pwd {
+                title = TabLabel.make(command: command, paneTitle: "", sessionName: nil, folder: pwd)
+            }
+            // A name the user gave the tab always wins.
+            if terminal?.titleOverride != nil { title = w.title }
+            return SidebarTab(
                 id: ObjectIdentifier(w),
-                title: w.title,
-                pwd: (w.windowController as? TerminalController)?.focusedSurface?.pwd,
+                title: title,
+                pwd: session?.path ?? view?.pwd,
                 isSelected: w == selected,
                 canSplit: (w.windowController as? TerminalController)?.focusedSurface != nil,
                 isSplit: (w.windowController as? TerminalController)?.surfaceTree.isSplit ?? false,
                 tabColor: (w as? TerminalWindow)?.tabColor ?? .none,
                 isZoomed: (w.windowController as? TerminalController)?.surfaceTree.isZoomed ?? false,
-                agent: (w.windowController as? TerminalController)?.focusedSurface.flatMap(AgentTool.running(in:))
+                agent: agent
             )
         }
         let newPwd = controller?.focusedSurface?.pwd
         if tabs != newTabs { tabs = newTabs }
         if pwd != newPwd { pwd = newPwd }
+        if hasTmux { readTmux() }
+    }
+
+    /// Reads off the main thread, at most every 2 seconds. The next refresh uses the result.
+    private func readTmux() {
+        guard -tmuxRead.timeIntervalSinceNow >= 2 else { return }
+        tmuxRead = Date()
+        Task { @MainActor [weak self] in
+            let clients = await Task.detached(priority: .utility) { () -> [Int: TmuxSession] in
+                let sessions = Tmux.sessions()
+                return Tmux.clients().compactMapValues { id in sessions.first { $0.id == id } }
+            }.value
+            self?.tmuxClients = clients
+        }
+    }
+
+    private static func processName(_ pid: Int) -> String? {
+        var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
+        guard proc_pidpath(Int32(truncatingIfNeeded: pid), &buffer, UInt32(buffer.count)) > 0 else { return nil }
+        return (String(cString: buffer) as NSString).lastPathComponent
+    }
+
+    /// Starts a tmux session in a new tab, optionally in `folder`. False when that is not possible.
+    func newTmuxSession(name: String, folder: String? = nil) -> Bool {
+        guard let line = Tmux.newSessionCommand(name: name, folder: folder) else { return false }
+        return newTab(running: line, folder: folder)
     }
 
     func select(tab: SidebarTab.ID) {
@@ -126,12 +176,6 @@ final class SidebarModel: ObservableObject {
         var config = Ghostty.SurfaceConfiguration()
         config.workingDirectory = folder ?? controller.focusedSurface?.pwd
         _ = TerminalController.newTab(controller.ghostty, from: window, withBaseConfig: config)
-    }
-
-    /// Starts a tmux session in a new tab, optionally in `folder`. False when that is not possible.
-    func newTmuxSession(name: String, folder: String? = nil) -> Bool {
-        guard let line = Tmux.newSessionCommand(name: name, folder: folder) else { return false }
-        return newTab(running: line, folder: folder)
     }
 
     /// Open a new tab whose shell runs `line` at once (for example a tmux attach). False if the line is unsafe.

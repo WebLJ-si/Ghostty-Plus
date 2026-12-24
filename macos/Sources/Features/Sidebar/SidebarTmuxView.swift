@@ -295,7 +295,7 @@ private struct SessionRow: View {
         HStack(alignment: .center, spacing: 6) {
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 5) {
-                    Text(session.name)
+                    Text(session.label)
                         .font(.callout.weight(.semibold))
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -349,11 +349,11 @@ private struct SessionRow: View {
     private var detail: String {
         let windows = session.windows == 1 ? "1 window" : "\(session.windows) windows"
         let running = session.commands.isEmpty ? "idle" : session.commands.joined(separator: ", ")
-        return windows + " · " + running
+        return session.name + " · " + windows + " · " + running
     }
 
     private var label: String {
-        var parts = [session.name]
+        var parts = [session.label]
         if session.attached { parts.append("attached") }
         parts.append(detail)
         parts.append("last active " + age(session.activity, now: Date()))

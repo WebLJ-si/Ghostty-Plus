@@ -31,15 +31,15 @@ struct TmuxTests {
             "$4\tcafé 日本\t1\t0\t1700000000\t1700000500",
         ].joined(separator: "\n")
         let panes = [
-            "$1\t1\t1\tzsh\t/Users/me/project",
-            "$2\t1\t1\tnvim\t/Users/me/my dir/with \"quotes\" and | bars",
-            "$2\t1\t0\tclaude\t/ignored",
-            "$2\t0\t1\tzsh\t/also/ignored",
-            "$2\t1\t1\tzsh\t/Users/me/my dir/with \"quotes\" and | bars",
-            "$2\t1\t1\tnvim\t/again",
-            "$3\t1\t1\t\t/tab\tinside/path",
-            "$4\t1\t1\tzsh\t/Users/me/café",
-            "$9\t1\t1\tzsh\t/orphan",
+            "$1\t1\t1\tzsh\ttitle\t/Users/me/project",
+            "$2\t1\t1\tnvim\ttitle\t/Users/me/my dir/with \"quotes\" and | bars",
+            "$2\t1\t0\tclaude\ttitle\t/ignored",
+            "$2\t0\t1\tzsh\ttitle\t/also/ignored",
+            "$2\t1\t1\tzsh\ttitle\t/Users/me/my dir/with \"quotes\" and | bars",
+            "$2\t1\t1\tnvim\ttitle\t/again",
+            "$3\t1\t1\t\ttitle\t/tab\tinside/path",
+            "$4\t1\t1\tzsh\ttitle\t/Users/me/café",
+            "$9\t1\t1\tzsh\ttitle\t/orphan",
         ].map { $0 + "\tend" }.joined(separator: "\n")
 
         let parsed = Tmux.parse(sessions: sessions, panes: panes)
@@ -73,7 +73,7 @@ struct TmuxTests {
     @Test func parseDropsMalformedLines() {
         // A pane path with a newline splits its record: neither half has the end marker, so
         // the record is dropped rather than shown with a truncated path.
-        let panes = "$1\t1\t1\tzsh\t/Users/me/bad\ndir\tend\n$1\t1\t1\tvim\t/ok\tend"
+        let panes = "$1\t1\t1\tzsh\tt\t/Users/me/bad\ndir\tend\n$1\t1\t1\tvim\tt\t/ok\tend"
         let sessions = "$1\tname\t1\t0\t1700000000\t1700000000\n"
             + "garbage line\n"
             + "$x\tbad id\t1\t0\t1700000000\t1700000000\n"
@@ -85,6 +85,27 @@ struct TmuxTests {
         #expect(parsed[0].path == "/ok")
         #expect(parsed[0].commands == ["vim"])
         #expect(Tmux.parse(sessions: "", panes: "") == [])
+    }
+
+    // MARK: - Labels
+
+    @Test func labels() {
+        func label(_ command: String, _ title: String, _ session: String?) -> String {
+            TabLabel.make(command: command, paneTitle: title, sessionName: session, folder: "/a/proj")
+        }
+        #expect(label("2.1.357", "✳ Fix the footer", "0") == "claude: Fix the footer")
+        #expect(label("claude", "⠂ Claude Code", "3") == "claude: proj")
+        #expect(label("claude", "✳ Claude Code", "work") == "claude: work")
+        #expect(label("nvim", "MacBook.local", "2") == "nvim: proj")
+        #expect(label("-zsh", "MacBook.local", "server") == "server")
+        #expect(label("zsh", "", nil) == "proj")
+    }
+
+    @Test func agentPaneNamesTheSession() {
+        let panes = "$1\t1\t1\tzsh\thost\t/a\tend\n$1\t0\t1\tclaude\t✳ Review\t/b\tend"
+        let parsed = Tmux.parse(sessions: "$1\t0\t2\t0\t1700000000\t1700000000", panes: panes)
+        #expect(parsed.first?.label == "claude: Review")
+        #expect(parsed.first?.path == "/a")
     }
 
     // MARK: - Validation
