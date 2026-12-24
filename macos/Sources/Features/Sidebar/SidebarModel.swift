@@ -126,6 +126,17 @@ final class SidebarModel: ObservableObject {
         _ = TerminalController.newTab(controller.ghostty, from: window, withBaseConfig: config)
     }
 
+    /// Open a new tab whose shell runs `line` at once (for example a tmux attach). False if the line is unsafe.
+    @discardableResult
+    func newTab(running line: String) -> Bool {
+        guard let controller, let window = controller.window,
+              !Ghostty.Shell.containsControlCharacters(line) else { return false }
+        var config = Ghostty.SurfaceConfiguration()
+        config.initialInput = line + "\n"
+        _ = TerminalController.newTab(controller.ghostty, from: window, withBaseConfig: config)
+        return true
+    }
+
     /// Type `command` into the focused terminal and press Return (only typed, not run, if busy).
     func run(command: String) {
         // Control characters would act as keys (Ctrl-C, Return) even inside a pinned command.
