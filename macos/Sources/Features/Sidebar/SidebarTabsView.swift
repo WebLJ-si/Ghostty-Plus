@@ -56,10 +56,14 @@ struct SidebarTabsView: View {
                     .help("Split")
                     .accessibilityLabel("Split")
 
-                    Button { model.newTab() } label: { Image(systemName: "plus") }
-                        .buttonStyle(.borderless)
-                        .help("New Tab")
-                        .accessibilityLabel("New Tab")
+                    HStack(spacing: 2) {
+                        Button { model.newTab() } label: { Image(systemName: "plus") }
+                            .buttonStyle(.borderless)
+                            .help("New Tab")
+                            .accessibilityLabel("New Tab")
+
+                        newTabMenu
+                    }
                 }
             }
 
@@ -98,6 +102,31 @@ struct SidebarTabsView: View {
                 }
             }
         }
+    }
+
+    /// Tabs that start with something other than the default shell.
+    private var newTabMenu: some View {
+        Menu {
+            Menu("Shell") {
+                ForEach(SidebarShells.installed, id: \.self) { path in
+                    Button(path) { model.newTab(running: SidebarShells.loginCommand(path), folder: model.pwd) }
+                }
+            }
+            if Tmux.executable != nil {
+                Button("New tmux Session") { _ = model.newTmuxSession(name: "") }
+            }
+            ForEach(AgentTool.allCases.filter(\.isInstalled), id: \.self) { tool in
+                Button(tool.title) { model.newTab(running: tool.command, folder: model.pwd) }
+            }
+        } label: {
+            Image(systemName: "chevron.down")
+                .font(.caption)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("New Tab With…")
+        .accessibilityLabel("New Tab With")
     }
 
     // MARK: - Pinned

@@ -24,6 +24,23 @@ enum SidebarSplit: CaseIterable {
     case right, left, down, up, threeColumns, grid, equalize, zoom
 }
 
+/// The shells offered by the new tab menu.
+enum SidebarShells {
+    /// The absolute paths listed in /etc/shells text. Comments and blank lines are skipped.
+    static func parse(_ text: String) -> [String] {
+        text.split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { $0.hasPrefix("/") }
+    }
+
+    static var installed: [String] {
+        parse((try? String(contentsOfFile: "/etc/shells", encoding: .utf8)) ?? "")
+            .filter { FileManager.default.isExecutableFile(atPath: $0) }
+    }
+
+    static func loginCommand(_ path: String) -> String { "exec \(Tmux.shellQuote(path)) -l" }
+}
+
 /// Per-window bridge between the sidebar views and the terminal. Views only talk to this.
 @MainActor
 final class SidebarModel: ObservableObject {

@@ -6,6 +6,23 @@ import GhosttyKit
 enum AgentTool: String, CaseIterable {
     case claude, codex, antigravity
 
+    var title: String {
+        switch self {
+        case .claude: "Claude Code"
+        case .codex: "Codex"
+        case .antigravity: "Antigravity"
+        }
+    }
+
+    /// The command that starts the CLI.
+    var command: String { self == .antigravity ? "agy" : rawValue }
+
+    /// True when the CLI is in one of the usual install folders.
+    var isInstalled: Bool {
+        ["/opt/homebrew/bin", "/usr/local/bin", NSHomeDirectory() + "/.local/bin"]
+            .contains { FileManager.default.isExecutableFile(atPath: "\($0)/\(command)") }
+    }
+
     /// The agent CLI in front of this terminal.
     @MainActor
     static func running(in view: Ghostty.SurfaceView) -> AgentTool? {
