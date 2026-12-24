@@ -12,7 +12,7 @@ if [ ! -d macos/GhosttyKit.xcframework ] || [ ! -d zig-out/share/locale ] || [ -
 fi
 
 xcodebuild -project macos/Ghostty.xcodeproj -scheme Ghostty -configuration ReleaseLocal \
-  SYMROOT="$PWD/macos/build" -derivedDataPath "$PWD/macos/build/dd" ONLY_ACTIVE_ARCH=YES -quiet build
+  SYMROOT="$PWD/macos/build" -derivedDataPath "$PWD/macos/build/dd" ONLY_ACTIVE_ARCH=YES CLANG_COVERAGE_MAPPING=NO CLANG_ENABLE_CODE_COVERAGE=NO -quiet build
 app=macos/build/ReleaseLocal/Ghostty.app
 
 # macOS remembers folder permissions per signature. An ad-hoc signature changes with every build,
