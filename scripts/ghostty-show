@@ -1,11 +1,56 @@
 #!/bin/sh
-# ghostty-show (Ghostty+): list images, videos and PDFs in the Ghostty+ Media panel.
+# ghostty-show (Ghostty+): show images, videos and PDFs in the terminal and the Media panel.
 # Works without a terminal (Claude Code, tmux): it leaves a note in a folder the app watches.
 set -eu
 [ $# -gt 0 ] || { echo "usage: ghostty-show FILE..." >&2; exit 2; }
 inbox="$HOME/Library/Application Support/Ghostty+/Media Inbox"
 umask 077
 mkdir -p "$inbox"
+# Draws the file in the terminal with the Kitty graphics protocol (videos and PDFs: a preview frame).
+# Unicode placeholders are used because they also survive tmux.
+inline() {
+  tmp=$(mktemp -d)
+  case $(printf %s "$1" | tr '[:upper:]' '[:lower:]') in
+    *.mp4 | *.mov | *.m4v | *.avi | *.pdf) qlmanage -t -s 1200 -o "$tmp" "$1" >/dev/null 2>&1 || true
+      set -- "$tmp/${1##*/}.png" ;;
+  esac
+  if sips -s format png "$1" --out "$tmp/i.png" >/dev/null 2>&1; then
+    w=$(sips -g pixelWidth "$tmp/i.png" | awk 'END{print $2}')
+    h=$(sips -g pixelHeight "$tmp/i.png" | awk 'END{print $2}')
+    [ "$w" -le 1600 ] && [ "$h" -le 1600 ] || sips -Z 1600 "$tmp/i.png" >/dev/null 2>&1
+    # A cell is about twice as tall as wide. At most 20 rows and the terminal width.
+    max=$(tput cols 2>/dev/null || echo 80)
+    rows=20 cols=$((w * 40 / h))
+    [ "$cols" -le "$max" ] || { cols=$max; rows=$((max * h / w / 2)); }
+    [ "$rows" -ge 1 ] || rows=1
+    [ "$cols" -ge 1 ] || cols=1
+    # shortcut: 255 image ids, so a very old picture in scrollback can be replaced by a newer one.
+    id=$(($(od -An -N2 -tu2 /dev/urandom) % 255 + 1))
+    pre='' post='' esc=$(printf '\033')
+    if [ -n "${TMUX:-}" ]; then
+      tmux set -p allow-passthrough on 2>/dev/null || true
+      pre="${esc}Ptmux;${esc}" post="${esc}\\"
+    fi
+    st="${esc}\\"
+    [ -z "$pre" ] || st="${esc}${esc}\\"
+    base64 -i "$tmp/i.png" | tr -d '\n' | fold -w 4096 > "$tmp/b64"
+    echo >> "$tmp/b64"
+    total=$(wc -l < "$tmp/b64") n=0 keys="a=T,U=1,f=100,q=2,i=$id,c=$cols,r=$rows,"
+    while IFS= read -r chunk; do
+      n=$((n + 1))
+      printf '%s%s_G%sm=%d;%s%s%s' "$pre" "$esc" "$keys" $((n < total)) "$chunk" "$st" "$post"
+      keys=
+    done < "$tmp/b64"
+    cells=$(printf "%$((cols - 1))s" '' | sed "s/ /$(printf '\364\216\273\256')/g")
+    row=0
+    for mark in ̅ ̍ ̎ ̐ ̒ ̽ ̾ ̿ ͆ ͊ ͋ ͌ ͐ ͑ ͒ ͗ ͛ ͣ ͤ ͥ; do
+      [ "$row" -lt "$rows" ] || break
+      printf '\033[38;5;%dm\364\216\273\256%s%s\033[39m\n' "$id" "$mark" "$cells"
+      row=$((row + 1))
+    done
+  fi
+  rm -rf "$tmp"
+}
 status=0
 for file in "$@"; do
   if [ ! -f "$file" ]; then
@@ -22,5 +67,6 @@ for file in "$@"; do
   note=$(mktemp "$inbox/.note.XXXXXXXX")
   printf %s "$path" > "$note"
   mv "$note" "$inbox/${note##*/.note.}"
+  [ ! -t 1 ] || inline "$path"
 done
 exit $status

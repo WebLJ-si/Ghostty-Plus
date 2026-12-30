@@ -53,6 +53,10 @@ Look (full screen, playback, share). Its menu saves it to Downloads without over
 shares it (AirDrop included), shows it in Finder or removes it from the list, and you can drag it out.
 The list points at your files, so a deleted file cannot be opened. SVG is not accepted.
 
+When run directly in a terminal (also inside tmux), `ghostty-show` draws the picture right there;
+for videos and PDFs it draws a preview frame. Output captured by a tool such as Claude Code cannot
+be drawn, so there it only appears in the Media panel.
+
 `scripts/install-mac.sh` installs `ghostty-show` to `~/.local/bin`. With the downloaded app, copy
 [`scripts/ghostty-show`](scripts/ghostty-show) there yourself. To have Claude Code use it, add a line
 like "show me images and videos with `ghostty-show FILE`" to your `CLAUDE.md`.
