@@ -70,14 +70,11 @@ it again (add `REBUILD_CORE=1` if the Zig sources changed). Run it from Terminal
 or inside tmux, and click **Always Allow** when `codesign` asks to use the local certificate the
 script creates. Use `CODESIGN_IDENTITY=-` to skip the certificate.
 
-### Stay on the newest Ghostty
+### Update to the newest Ghostty
 
-For maintainers of a fork who may push to it. `./scripts/auto-update.sh enable` adds a daily job
-(12:00, or when the Mac next wakes) that merges upstream Ghostty into your fork in its own clone
-under `~/Library/Application Support/Ghostty+/update`, builds, installs and then pushes. It never
-quits the running app. It notifies you when it updated or when something needs you, such as a merge
-conflict or a newer Zig. The log is `update.log` in that folder. Turn it off with
-`./scripts/auto-update.sh disable`.
+For maintainers of a fork who may push to it. From a clean `main` checkout, `./scripts/update.sh`
+merges upstream Ghostty, builds, installs and pushes. On a conflict or a failed build it says why
+and puts the checkout back. Run it from Terminal.app, like the install script.
 
 ## Folder permission prompts
 
