@@ -233,6 +233,9 @@ const Mouse = struct {
     /// the array needs one more slot than that to hold every button.
     click_state: [input.MouseButton.max + 1]input.MouseButtonState = @splat(.release),
 
+    /// ghostty+ inline-media: the left button went down on a picture.
+    inline_media_press: bool = false,
+
     /// The last mods state when the last mouse button (whatever it was) was
     /// pressed or release.
     mods: input.Mods = .{},
@@ -4004,21 +4007,25 @@ pub fn mouseButtonCallback(
     // Update our modifiers if they changed
     try self.mouseModsChanged(mods);
 
-    // ghostty+ inline-media: clicks on a picture open it and go no further.
+    // ghostty+ inline-media: a click that starts on a picture opens it and
+    // goes no further. Releases of drags that started elsewhere pass through.
     if (button == .left) {
         const pos = try self.rt_surface.getCursorPos();
         var path_buf: [std.fs.max_path_bytes + 1]u8 = undefined;
-        if (self.renderer_state.inline_media.pictureAt(
+        const path = self.renderer_state.inline_media.pictureAt(
             &path_buf,
             pos.x,
             pos.y,
             self.size.padding.left,
             self.size.padding.top,
             self.size.cell.height,
-        )) |path| {
-            if (action == .release) {
-                if (rendererpkg.inline_media.cache.callbacks) |cb| cb.open(path.ptr);
-            }
+        );
+        if (action == .press) {
+            self.mouse.inline_media_press = path != null;
+            if (path != null) return true;
+        } else if (self.mouse.inline_media_press) {
+            self.mouse.inline_media_press = false;
+            if (path) |p| if (rendererpkg.inline_media.cache.callbacks) |cb| cb.open(p.ptr);
             return true;
         }
     }

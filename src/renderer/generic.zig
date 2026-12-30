@@ -627,7 +627,7 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
             blending: configpkg.Config.AlphaBlending,
             background_blur: configpkg.Config.BackgroundBlur,
             scroll_to_bottom_on_output: bool,
-            inline_media: bool, // ghostty+ inline-media
+            inline_media: configpkg.Config.InlineMedia, // ghostty+ inline-media
             custom_shader_animation: configpkg.CustomShaderAnimation,
 
             pub fn init(

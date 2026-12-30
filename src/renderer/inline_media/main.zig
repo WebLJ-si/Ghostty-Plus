@@ -6,11 +6,12 @@ const Allocator = std.mem.Allocator;
 const global = @import("../../global.zig");
 const terminal = @import("../../terminal/main.zig");
 const imagepkg = @import("../image.zig");
+const configpkg = @import("../../config.zig");
 
 pub const layout = @import("layout.zig");
 pub const cache = @import("cache.zig");
 
-const max_rows = 512;
+const max_rows = layout.max_rows;
 const max_picture_rows = 12;
 
 pub const Picture = struct {
@@ -131,12 +132,16 @@ pub const Renderer = struct {
         view: *View,
         state: *const terminal.RenderState,
         t: *terminal.Terminal,
-        enabled: bool,
+        mode: configpkg.Config.InlineMedia,
         cell_width: u32,
         cell_height: u32,
     ) bool {
-        const active = enabled and cache.callbacks != null and
-            t.screens.active_key == .primary and
+        // A program owns the screen: the alternate screen, or mouse reporting,
+        // which also catches tmux configured not to use it (`smcup@`). Rows
+        // pushed off such a screen can't be scrolled back to.
+        const managed = t.screens.active_key == .alternate or
+            (t.flags.mouse_event != .none and t.screens.active.viewportIsBottom());
+        const active = mode != .false and !(managed and mode == .primary) and cache.callbacks != null and
             state.rows > 0 and state.rows <= max_rows and
             cell_width > 0 and cell_height > 0;
         if (!active) {
@@ -151,7 +156,7 @@ pub const Renderer = struct {
         self.cell = cell;
 
         var found: Found = .{};
-        found.scan(state, t, cell_width, cell_height);
+        found.scan(state, t, managed, cell_width, cell_height);
         if (found.len == 0) return view.clear();
 
         var gaps: [layout.max_pictures]layout.Gap = undefined;
@@ -162,13 +167,23 @@ pub const Renderer = struct {
 
         const screen = t.screens.active;
         var rows: [max_rows]layout.Entry = undefined;
-        const skip = layout.build(
-            rows[0..state.rows],
-            gaps[0..found.len],
-            blankTail(state),
-            screen.pages.scrollbar().offset,
-            screen.viewportIsBottom(),
-        );
+        const skip = skip: {
+            const out = rows[0..state.rows];
+            const list = gaps[0..found.len];
+            const cursor: ?u16 = if (state.cursor.viewport) |v| v.y else null;
+            var blank: [max_rows]bool = undefined;
+            for (blank[0..state.rows], state.row_data.items(.cells)[0..state.rows]) |*b, *cells| {
+                b.* = isBlank(cells.items(.raw));
+            }
+            if (managed) break :skip layout.buildAlt(out, list, blank[0..state.rows], cursor);
+            break :skip layout.build(
+                out,
+                list,
+                blankTail(blank[0..state.rows], cursor orelse 0),
+                screen.pages.scrollbar().offset,
+                screen.viewportIsBottom(),
+            );
+        };
 
         // A shrunk gap gets a smaller picture, not a cropped one.
         for (found.pictures[0..found.len], gaps[0..found.len], wanted[0..found.len]) |*p, g, want| {
@@ -293,19 +308,21 @@ pub const Renderer = struct {
     }
 };
 
-/// Rows at the bottom with nothing on them, above which the cursor sits.
-fn blankTail(state: *const terminal.RenderState) usize {
-    const cells = state.row_data.items(.cells);
-    const keep: usize = if (state.cursor.viewport) |v| v.y else 0;
-    var y: usize = state.rows - 1;
-    while (y > keep) : (y -= 1) {
-        for (cells[y].items(.raw)) |raw| {
-            if (raw.hasText() or raw.hasStyling() or
-                raw.content_tag == .bg_color_palette or
-                raw.content_tag == .bg_color_rgb) return state.rows - 1 - y;
-        }
+fn isBlank(cells: []const terminal.page.Cell) bool {
+    for (cells) |raw| {
+        if (raw.hasStyling() or
+            raw.content_tag == .bg_color_palette or
+            raw.content_tag == .bg_color_rgb) return false;
+        if (raw.hasText() and raw.codepoint() != ' ') return false;
     }
-    return state.rows - 1 - y;
+    return true;
+}
+
+/// Rows at the bottom with nothing on them, below the cursor.
+fn blankTail(blank: []const bool, cursor: usize) usize {
+    var n: usize = 0;
+    while (blank.len - n - 1 > cursor and blank[blank.len - n - 1]) n += 1;
+    return n;
 }
 
 /// The pictures named by the visible lines.
@@ -319,6 +336,7 @@ const Found = struct {
         self: *Found,
         state: *const terminal.RenderState,
         t: *const terminal.Terminal,
+        managed: bool,
         cell_width: u32,
         cell_height: u32,
     ) void {
@@ -332,13 +350,19 @@ const Found = struct {
             var start = end - 1;
             while (start > 0 and rows.items(.raw)[start - 1].wrap) start -= 1;
             defer end = start;
+            // On a program's screen the last line is a status bar or input
+            // box; a picture below it would move it off the bottom.
+            if (managed and end == state.rows) continue;
 
             len = 0;
             for (start..end) |y| {
                 const cells = rows.items(.cells)[y].slice();
                 for (cells.items(.raw), cells.items(.grapheme)) |raw, grapheme| {
                     if (raw.wide == .spacer_head or raw.wide == .spacer_tail) continue;
-                    append(&line, &len, if (raw.hasText()) raw.codepoint() else ' ');
+                    var ch: u21 = if (raw.hasText()) raw.codepoint() else ' ';
+                    // Box drawing (tmux pane borders, TUI frames) ends a path.
+                    if (ch >= 0x2500 and ch <= 0x257F) ch = '|';
+                    append(&line, &len, ch);
                     if (raw.content_tag == .codepoint_grapheme) {
                         for (grapheme) |cp| append(&line, &len, cp);
                     }
@@ -405,4 +429,25 @@ const Found = struct {
 
 test {
     _ = layout;
+}
+
+test "inline media: mouse positions follow the drawn rows" {
+    const testing = std.testing;
+    var view: View = .{};
+    view.len = 4;
+    view.rows[0..4].* = .{ .{ .src = 1 }, .{ .src = 2 }, .{ .src = 2, .pic = 0 }, .{ .src = 3 } };
+    view.pictures[0] = .{ .path = "/a.png", .width = 10, .height = 8 };
+
+    try testing.expectEqual(@as(u32, 1), view.sourceRow(@as(u32, 0)));
+    try testing.expectEqual(@as(u32, 2), view.sourceRow(@as(u32, 2)));
+    try testing.expectEqual(@as(?u32, 3), view.displayRow(@as(u32, 3)));
+    try testing.expectEqual(@as(?u32, null), view.displayRow(@as(u32, 0)));
+    // Padding 2, cells 10 high: drawn row 3 is terminal row 3, drawn row 0 is row 1.
+    try testing.expectEqual(35.0, view.remapPixelY(35.0, 2, 10));
+    try testing.expectEqual(15.0, view.remapPixelY(5.0, 2, 10));
+
+    var buf: [std.fs.max_path_bytes + 1]u8 = undefined;
+    try testing.expectEqualStrings("/a.png", view.pictureAt(&buf, 5, 25, 0, 0, 10).?);
+    try testing.expectEqual(null, view.pictureAt(&buf, 15, 25, 0, 0, 10));
+    try testing.expectEqual(null, view.pictureAt(&buf, 5, 5, 0, 0, 10));
 }
