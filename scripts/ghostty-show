@@ -1,0 +1,26 @@
+#!/bin/sh
+# ghostty-show (Ghostty+): list images, videos and PDFs in the Ghostty+ Media panel.
+# Works without a terminal (Claude Code, tmux): it leaves a note in a folder the app watches.
+set -eu
+[ $# -gt 0 ] || { echo "usage: ghostty-show FILE..." >&2; exit 2; }
+inbox="$HOME/Library/Application Support/Ghostty+/Media Inbox"
+umask 077
+mkdir -p "$inbox"
+status=0
+for file in "$@"; do
+  if [ ! -f "$file" ]; then
+    echo "ghostty-show: not a file: $file" >&2
+    status=1
+    continue
+  fi
+  case $(printf %s "$file" | tr '[:upper:]' '[:lower:]') in
+    *.png | *.jpg | *.jpeg | *.gif | *.webp | *.heic | *.tif | *.tiff | *.bmp | *.avif | *.mp4 | *.mov | *.m4v | *.avi | *.pdf) ;;
+    *) echo "ghostty-show: not an image, video or PDF type the panel is sure to accept: $file" >&2 ;;
+  esac
+  case $file in /*) path=$file ;; *) path=$PWD/$file ;; esac
+  # Written under a dot name, then renamed, so the app never reads half a note.
+  note=$(mktemp "$inbox/.note.XXXXXXXX")
+  printf %s "$path" > "$note"
+  mv "$note" "$inbox/${note##*/.note.}"
+done
+exit $status

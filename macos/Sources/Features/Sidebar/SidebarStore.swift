@@ -26,6 +26,7 @@ enum SidebarPanel: String, CaseIterable {
     case tmux = "Tmux"
     case shortcuts = "Shortcuts"
     case git = "Git"
+    case media = "Media"
 
     var symbol: String {
         switch self {
@@ -34,6 +35,7 @@ enum SidebarPanel: String, CaseIterable {
         case .shortcuts: "bolt"
         case .git: "arrow.triangle.branch"
         case .tmux: "square.stack.3d.up"
+        case .media: "photo.on.rectangle"
         }
     }
 }

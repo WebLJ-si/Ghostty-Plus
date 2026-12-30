@@ -32,7 +32,7 @@ struct SidebarView: View {
         }
     }
 
-    /// Four segments with a pill that slides under the selected one.
+    /// Segments with a pill that slides under the selected one.
     private var switcher: some View {
         HStack(spacing: 2) {
             ForEach(SidebarPanel.allCases, id: \.self) { item in
@@ -70,6 +70,7 @@ struct SidebarView: View {
             case .shortcuts: SidebarShortcutsView(model: model)
             case .git: SidebarGitView(model: model)
             case .tmux: SidebarTmuxView(model: model)
+            case .media: SidebarMediaView(model: model)
             }
         }
         .id(store.panel)

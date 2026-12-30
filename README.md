@@ -20,6 +20,7 @@ folders, tmux sessions, saved commands and git history next to the terminal.
 | **Tmux** | Your tmux sessions. Attach to one in a new tab, start one or end one. Needs `tmux` installed. |
 | **Shortcuts** | Saved commands with fill-in fields, previewed before they run. |
 | **Git** | Changes, a tree of all branches and your worktrees for the current folder. |
+| **Media** | Images, videos and PDFs that programs in the terminal show you. |
 
 Show or hide the sidebar with <kbd>⌘</kbd><kbd>⇧</kbd><kbd>L</kbd> and drag its edge to resize it.
 Everything else is Ghostty: its [configuration and documentation](https://ghostty.org/docs) apply,
@@ -37,6 +38,24 @@ cd {{project:folder}} && npm run dev
 
 `{{name}}` asks for text, `{{name:file}}` and `{{name:folder}}` open a chooser, and
 `{{name=value}}` starts with a default.
+
+### Showing images and videos
+
+Any program on your Mac can put a file in the **Media** panel, including Claude Code's shell tool
+and commands inside tmux:
+
+```sh
+ghostty-show screenshot.png demo.mp4
+```
+
+You can also <kbd>⌘</kbd>-click an image, video or PDF path in the terminal. Click an item for Quick
+Look (full screen, playback, share). Its menu saves it to Downloads without overwriting anything,
+shares it (AirDrop included), shows it in Finder or removes it from the list, and you can drag it out.
+The list points at your files, so a deleted file cannot be opened. SVG is not accepted.
+
+`scripts/install-mac.sh` installs `ghostty-show` to `~/.local/bin`. With the downloaded app, copy
+[`scripts/ghostty-show`](scripts/ghostty-show) there yourself. To have Claude Code use it, add a line
+like "show me images and videos with `ghostty-show FILE`" to your `CLAUDE.md`.
 
 ## Install
 

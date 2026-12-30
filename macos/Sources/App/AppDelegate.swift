@@ -241,6 +241,9 @@ class AppDelegate: NSObject,
             "ApplePressAndHoldEnabled": false,
         ])
 
+        // Picks up what `ghostty-show` left, then keeps watching.
+        MainActor.assumeIsolated { MediaStore.shared.start() }
+
         // Store our start time
         applicationLaunchTime = ProcessInfo.processInfo.systemUptime
 

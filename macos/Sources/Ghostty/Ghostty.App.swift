@@ -813,6 +813,15 @@ extension Ghostty {
                 url = URL(filePath: expandedPath)
             }
 
+            // A Cmd-clicked image, video or PDF path opens in Quick Look, which runs nothing.
+            if action.kind == .unknown, url.isFileURL, let media = MediaStore.validated(url.path) {
+                Task { @MainActor in
+                    MediaStore.shared.add(media)
+                    MediaStore.shared.preview(media)
+                }
+                return true
+            }
+
             // Unknown URLs are as untrusted as OSC 8 but may be plain paths,
             // which UntrustedURL rejects, so check the file URL built above.
             // Values with unsafe characters are passed unchanged so they are

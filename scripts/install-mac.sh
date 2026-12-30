@@ -43,4 +43,14 @@ dest="${DEST:-/Applications/Ghostty+.app}"
 [ ! -e "$dest" ] || mv "$dest" "$(mktemp -d)/Ghostty+.app"
 ditto "$app" "$dest"
 codesign --verify --deep "$dest"
+# Never replace a ghostty-show that is not ours.
+cli="$HOME/.local/bin/ghostty-show"
+if [ ! -e "$cli" ] && [ ! -L "$cli" ] || { [ ! -L "$cli" ] && grep -qF "ghostty-show (Ghostty+)" "$cli"; }; then
+  mkdir -p "$HOME/.local/bin"
+  install -m 755 scripts/ghostty-show "$cli"
+  echo "Installed $cli."
+else
+  echo "Left $cli alone: it is not from Ghostty+." >&2
+fi
+
 echo "Installed $dest. Quit and reopen it if it was running."
