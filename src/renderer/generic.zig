@@ -20,6 +20,7 @@ const isCovering = cellpkg.isCovering;
 const rowNeverExtendBg = @import("row.zig").neverExtendBg;
 const Overlay = @import("Overlay.zig");
 const imagepkg = @import("image.zig");
+const inlinepkg = @import("inline_media/main.zig"); // ghostty+ inline-media
 const ImageState = imagepkg.State;
 const shadertoy = @import("shadertoy.zig");
 const assert = @import("../quirks.zig").inlineAssert;
@@ -208,6 +209,10 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
 
         /// The images that we may render.
         images: ImageState = .empty,
+
+        // ghostty+ inline-media
+        inline_media: inlinepkg.Renderer = .{},
+        inline_view: ?*inlinepkg.View = null,
 
         /// Background image, if we have one.
         bg_image: ?imagepkg.Image = null,
@@ -622,6 +627,7 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
             blending: configpkg.Config.AlphaBlending,
             background_blur: configpkg.Config.BackgroundBlur,
             scroll_to_bottom_on_output: bool,
+            inline_media: bool, // ghostty+ inline-media
             custom_shader_animation: configpkg.CustomShaderAnimation,
 
             pub fn init(
@@ -697,6 +703,7 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
                     .blending = config.@"alpha-blending",
                     .background_blur = config.@"background-blur",
                     .scroll_to_bottom_on_output = config.@"scroll-to-bottom".output,
+                    .inline_media = config.@"inline-media", // ghostty+ inline-media
                     .custom_shader_animation = config.@"custom-shader-animation",
                     .arena = arena,
                 };
@@ -928,6 +935,7 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
                 // occluded or unrealized, and we don't want to
                 // reupload images every time that happens.
                 self.images.deinit(self.alloc);
+                self.inline_media.deinit(self.alloc); // ghostty+ inline-media
                 self.images = .empty;
 
                 if (self.bg_image) |img| {
@@ -1492,6 +1500,25 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
                     state.terminal.flags.search_viewport_dirty = true;
                 }
 
+                // ghostty+ inline-media: lay out pictures between lines.
+                self.inline_view = &state.inline_media;
+                const inline_changed = self.inline_media.update(
+                    &state.inline_media,
+                    &self.terminal_state,
+                    state.terminal,
+                    self.config.inline_media,
+                    self.grid_metrics.cell_width,
+                    self.grid_metrics.cell_height,
+                );
+                if (inline_changed) {
+                    self.terminal_state.dirty = .full;
+                    self.images.kitty_placements_generation = std.math.maxInt(u64);
+                    self.draw_mutex.lockUncancelable(global.io());
+                    defer self.draw_mutex.unlock(global.io());
+                    self.inline_media.prepare(self.alloc, &state.inline_media);
+                    self.images_rebuilt = true;
+                }
+
                 // Get our scrollbar out of the terminal. We synchronize
                 // the scrollbar read with frame data updates because this
                 // naturally limits the number of calls to this method (it
@@ -1522,6 +1549,7 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
                         state.terminal,
                         &self.terminal_state,
                     );
+                    inlinepkg.Renderer.shiftPlacements(&state.inline_media, self.images.kitty_placements.items); // ghostty+ inline-media
                     self.images_rebuilt = true;
                 }
 
@@ -1867,6 +1895,7 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
 
             // Upload images to the GPU as necessary.
             _ = self.images.upload(self.alloc, &self.api);
+            _ = self.inline_media.images.upload(self.alloc, &self.api); // ghostty+ inline-media
 
             // Upload the background image to the GPU as necessary.
             try self.uploadBackgroundImage();
@@ -1993,6 +2022,14 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
 
                 // Kitty images in front of text.
                 self.images.draw(
+                    &self.api,
+                    self.shaders.pipelines.image,
+                    &pass,
+                    .kitty_above_text,
+                );
+
+                // ghostty+ inline-media: pictures in their gaps.
+                self.inline_media.images.draw(
                     &self.api,
                     self.shaders.pipelines.image,
                     &pass,
@@ -2712,21 +2749,25 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
                     state.cols - 1,
                 );
                 break :preedit .{
-                    .y = @intCast(cursor_vp.y),
+                    .y = self.displayRow(cursor_vp.y) orelse break :preedit null, // ghostty+ inline-media
                     .x = .{ range.start, range.end },
                     .cp_offset = range.cp_offset,
                 };
             } else null;
 
-            for (
-                0..,
-                row_raws[0..row_len],
-                row_cells[0..row_len],
-                row_dirty[0..row_len],
-                row_selection[0..row_len],
-                row_highlights[0..row_len],
-            ) |y_usize, row, *cells, *dirty, selection, *highlights| {
+            // ghostty+ inline-media: draw row y from terminal row src, which
+            // is the same unless pictures make gaps.
+            for (0..row_len) |y_usize| {
                 const y: terminal.size.CellCountInt = @intCast(y_usize);
+                const src = self.sourceRow(y) orelse {
+                    if (!rebuild) self.cells.clear(y);
+                    continue;
+                };
+                const row = row_raws[src];
+                const cells = &row_cells[src];
+                const dirty = &row_dirty[src];
+                const selection = row_selection[src];
+                const highlights = &row_highlights[src];
 
                 if (!rebuild) {
                     // Only rebuild if we are doing a full rebuild or this row is dirty.
@@ -2741,6 +2782,7 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
 
                 self.rebuildRow(
                     y,
+                    @intCast(src), // ghostty+ inline-media
                     row,
                     cells,
                     preedit_range,
@@ -2769,7 +2811,7 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
                 // If the cursor isn't visible on the viewport, don't show
                 // a cursor. Otherwise, get our cursor cell, because we may
                 // need it for styling.
-                const cursor_vp = state.cursor.viewport orelse break :cursor;
+                var cursor_vp = state.cursor.viewport orelse break :cursor;
                 const cursor_style: terminal.Style = cursor_style: {
                     const cells = state.row_data.items(.cells);
                     const cell = cells[cursor_vp.y].get(cursor_vp.x);
@@ -2778,6 +2820,11 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
                     else
                         .{};
                 };
+
+                // ghostty+ inline-media: from here on, where the cursor is drawn.
+                cursor_vp.y = self.displayRow(cursor_vp.y) orelse break :cursor;
+                var drawn_cursor = state.cursor;
+                drawn_cursor.viewport = cursor_vp;
 
                 // If we have preedit text, we don't setup a cursor
                 if (preedit != null) break :cursor;
@@ -2826,7 +2873,7 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
                 };
 
                 self.addCursor(
-                    &state.cursor,
+                    &drawn_cursor, // ghostty+ inline-media
                     style,
                     cursor_color,
                 );
@@ -2922,9 +2969,24 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
             // });
         }
 
+        /// ghostty+ inline-media: null if drawn row y is part of a picture gap.
+        fn sourceRow(self: *Self, y: terminal.size.CellCountInt) ?usize {
+            const view = self.inline_view orelse return y;
+            const src = view.sourceRow(y);
+            if (view.displayRow(src) != y) return null;
+            return src;
+        }
+
+        /// ghostty+ inline-media
+        fn displayRow(self: *Self, y: terminal.size.CellCountInt) ?terminal.size.CellCountInt {
+            const view = self.inline_view orelse return y;
+            return view.displayRow(y);
+        }
+
         fn rebuildRow(
             self: *Self,
             y: terminal.size.CellCountInt,
+            src_y: terminal.size.CellCountInt, // ghostty+ inline-media
             row: terminal.page.Row,
             cells: *std.MultiArrayList(terminal.RenderState.Cell),
             preedit_range: ?PreeditRange,
@@ -2980,7 +3042,7 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
                 // visible on this viewport.
                 .cursor_x = cursor_x: {
                     const vp = state.cursor.viewport orelse break :cursor_x null;
-                    if (vp.y != y) break :cursor_x null;
+                    if (vp.y != src_y) break :cursor_x null; // ghostty+ inline-media
                     break :cursor_x vp.x;
                 },
             };
@@ -3248,7 +3310,7 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
                 const underline: terminal.Attribute.Underline = underline: {
                     if (links.contains(.{
                         .x = @intCast(x),
-                        .y = @intCast(y),
+                        .y = @intCast(src_y), // ghostty+ inline-media
                     })) {
                         break :underline if (style.flags.underline == .single)
                             .double

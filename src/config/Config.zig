@@ -984,6 +984,12 @@ palette: Palette = .{},
 /// action.
 @"mouse-reporting": bool = true,
 
+/// ghostty+ inline-media: when a visible line names an existing image, video
+/// or PDF file, draw a picture of it below that line. This only changes what
+/// is drawn, not the terminal contents. macOS only; never on the alternate
+/// screen. Click the picture to open Quick Look.
+@"inline-media": bool = true,
+
 /// Multiplier for scrolling distance with the mouse wheel.
 ///
 /// A prefix of `precision:` or `discrete:` can be used to set the multiplier

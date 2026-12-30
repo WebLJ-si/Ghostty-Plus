@@ -2150,7 +2150,8 @@ pub fn dumpTextLocked(
         };
         const y: f64 = y: {
             // Simple y * cell height gives the top
-            var y: f64 = @floatFromInt(tl_coord.y * self.size.cell.height);
+            const drawn_y = @constCast(&self.renderer_state.inline_media).displayRow(tl_coord.y) orelse tl_coord.y; // ghostty+ inline-media
+            var y: f64 = @floatFromInt(drawn_y * self.size.cell.height);
 
             // We want the text baseline
             y += @floatFromInt(self.size.cell.height);
@@ -2251,6 +2252,7 @@ pub fn imePointScaled(self: *const Surface, scale: apprt.ContentScale) apprt.IME
     const cursor = self.renderer_state.terminal.screens.active.cursor;
     const preedit_width: usize = if (self.renderer_state.preedit) |preedit| preedit.width() else 0;
     self.renderer_state.mutex.unlock(global.io());
+    const cursor_y = @constCast(&self.renderer_state.inline_media).displayRow(cursor.y) orelse cursor.y; // ghostty+ inline-media
 
     // TODO: need to handle when scrolling and the cursor is not
     // in the visible portion of the screen.
@@ -2272,7 +2274,7 @@ pub fn imePointScaled(self: *const Surface, scale: apprt.ContentScale) apprt.IME
 
     const y: f64 = y: {
         // Simple y * cell height gives the top-left corner, then add padding offset
-        var y: f64 = @floatFromInt(cursor.y * self.size.cell.height + self.size.padding.top);
+        var y: f64 = @floatFromInt(cursor_y * self.size.cell.height + self.size.padding.top); // ghostty+ inline-media
 
         // We want the bottom
         y += @floatFromInt(self.size.cell.height);
@@ -3914,7 +3916,7 @@ fn mouseReport(
         .mods = mods,
         .pos = .{
             .x = pos.x,
-            .y = pos.y,
+            .y = @floatCast(self.renderer_state.inline_media.remapPixelY(pos.y, self.size.padding.top, self.size.cell.height)), // ghostty+ inline-media
         },
     }, encoding_opts) catch |err| switch (err) {
         error.WriteFailed => {
@@ -4001,6 +4003,25 @@ pub fn mouseButtonCallback(
 
     // Update our modifiers if they changed
     try self.mouseModsChanged(mods);
+
+    // ghostty+ inline-media: clicks on a picture open it and go no further.
+    if (button == .left) {
+        const pos = try self.rt_surface.getCursorPos();
+        var path_buf: [std.fs.max_path_bytes + 1]u8 = undefined;
+        if (self.renderer_state.inline_media.pictureAt(
+            &path_buf,
+            pos.x,
+            pos.y,
+            self.size.padding.left,
+            self.size.padding.top,
+            self.size.cell.height,
+        )) |path| {
+            if (action == .release) {
+                if (rendererpkg.inline_media.cache.callbacks) |cb| cb.open(path.ptr);
+            }
+            return true;
+        }
+    }
 
     // This is set to true if the terminal is allowed to capture the shift
     // modifier. Note we can do this more efficiently probably with less
@@ -4954,11 +4975,11 @@ pub fn colorSchemeCallback(self: *Surface, scheme: apprt.ColorScheme) !void {
     self.queueIo(.{ .color_scheme_report = .{ .force = false } }, .unlocked);
 }
 
-pub fn posToViewport(self: Surface, xpos: f64, ypos: f64) terminal.point.Coordinate {
+pub fn posToViewport(self: *const Surface, xpos: f64, ypos: f64) terminal.point.Coordinate {
     // Get our grid cell
     const coord: rendererpkg.Coordinate = .{ .surface = .{ .x = xpos, .y = ypos } };
     const grid = coord.convert(.grid, self.size).grid;
-    return .{ .x = grid.x, .y = grid.y };
+    return .{ .x = grid.x, .y = @constCast(&self.renderer_state.inline_media).sourceRow(grid.y) }; // ghostty+ inline-media
 }
 
 /// Scroll to the bottom of the viewport.
