@@ -984,6 +984,18 @@ palette: Palette = .{},
 /// action.
 @"mouse-reporting": bool = true,
 
+/// ghostty+ inline-media: when a visible line names an existing image, video
+/// or PDF file, draw a picture of it below that line. This only changes what
+/// is drawn, not the terminal contents. macOS only. Click the picture to open
+/// Quick Look.
+///
+///   * `true` - also where a program owns the screen (tmux, full-screen
+///     programs: the alternate screen or mouse reporting). Rows pushed off
+///     the top there are hidden until the picture leaves the screen.
+///   * `primary` - only on the plain scrolling screen.
+///   * `false` - off.
+@"inline-media": InlineMedia = .true,
+
 /// Multiplier for scrolling distance with the mouse wheel.
 ///
 /// A prefix of `precision:` or `discrete:` can be used to set the multiplier
@@ -10614,6 +10626,9 @@ pub const Scrollbar = enum {
 };
 
 /// See scroll-to-bottom
+/// ghostty+ inline-media
+pub const InlineMedia = enum { false, true, primary };
+
 pub const ScrollToBottom = packed struct {
     keystroke: bool = true,
     output: bool = false,

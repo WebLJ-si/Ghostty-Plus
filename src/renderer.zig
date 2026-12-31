@@ -17,6 +17,7 @@ pub const Backend = @import("renderer/backend.zig").Backend;
 pub const GenericRenderer = @import("renderer/generic.zig").Renderer;
 pub const Metal = @import("renderer/Metal.zig");
 pub const OpenGL = @import("renderer/OpenGL.zig");
+pub const inline_media = @import("renderer/inline_media/main.zig"); // ghostty+ inline-media
 pub const Options = @import("renderer/Options.zig");
 pub const Overlay = @import("renderer/Overlay.zig");
 pub const Thread = @import("renderer/Thread.zig");
@@ -66,4 +67,5 @@ test {
     _ = size;
     _ = Thread;
     _ = State;
+    _ = @import("renderer/inline_media/main.zig"); // ghostty+ inline-media
 }

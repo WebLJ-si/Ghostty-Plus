@@ -2127,6 +2127,25 @@ pub const CAPI = struct {
         ptr.deinit();
     }
 
+    // ghostty+ inline-media: see renderer/inline_media/cache.zig
+    const inline_cache = @import("../renderer/inline_media/cache.zig");
+
+    export fn ghostty_inline_media_set_callbacks(
+        load: *const fn ([*:0]const u8, bool) callconv(.c) void,
+        open: *const fn ([*:0]const u8) callconv(.c) void,
+    ) void {
+        inline_cache.callbacks = .{ .load = load, .open = open };
+    }
+
+    export fn ghostty_inline_media_complete(
+        path: [*:0]const u8,
+        rgba: ?[*]const u8,
+        width: u32,
+        height: u32,
+    ) void {
+        inline_cache.complete(std.mem.span(path), rgba, width, height);
+    }
+
     /// Tell the surface that it needs to schedule a render
     export fn ghostty_surface_refresh(surface: *Surface) void {
         surface.refresh();
