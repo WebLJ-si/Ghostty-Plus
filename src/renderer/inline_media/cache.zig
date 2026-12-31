@@ -72,13 +72,15 @@ fn remove(i: usize) void {
     alloc.free(key);
 }
 
-/// Pixels of a ready picture, copied with `gpa`.
-pub fn copy(gpa: std.mem.Allocator, path: []const u8) ?[]u8 {
+/// Pixels of picture `id`, copied with `gpa`. Null if a reload replaced it, since
+/// the new one may have another size.
+pub fn copy(gpa: std.mem.Allocator, path: []const u8, id: u32) ?[]u8 {
     const io = global.io();
     mutex.lockUncancelable(io);
     defer mutex.unlock(io);
     const entry = map.get(path) orelse return null;
     const p = entry.picture orelse return null;
+    if (p.id != id) return null;
     return gpa.dupe(u8, p.rgba) catch null;
 }
 

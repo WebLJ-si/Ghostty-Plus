@@ -277,7 +277,7 @@ pub const Renderer = struct {
         const gop = try self.images.images.getOrPut(alloc, id);
         const unloading = gop.found_existing and gop.value_ptr.image.isUnloading();
         if (!gop.found_existing or unloading) {
-            const pixels = cache.copy(alloc, p.path) orelse {
+            const pixels = cache.copy(alloc, p.path, p.id) orelse {
                 if (!gop.found_existing) _ = self.images.images.remove(id);
                 return;
             };
