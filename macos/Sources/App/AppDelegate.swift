@@ -241,8 +241,6 @@ class AppDelegate: NSObject,
             "ApplePressAndHoldEnabled": false,
         ])
 
-        // Picks up what `ghostty-show` left, then keeps watching.
-        MainActor.assumeIsolated { MediaStore.shared.start() }
         InlineMedia.start() // ghostty+ inline-media
 
         // Store our start time

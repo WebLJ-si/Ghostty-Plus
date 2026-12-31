@@ -69,7 +69,6 @@ enum InlineMedia {
     private static func open(_ path: String) {
         DispatchQueue.main.async {
             guard let url = MediaStore.validated(path) else { return NSSound.beep() }
-            MediaStore.shared.add(url)
             MediaStore.shared.preview(url)
         }
     }

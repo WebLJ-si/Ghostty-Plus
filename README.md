@@ -41,25 +41,14 @@ cd {{project:folder}} && npm run dev
 
 ### Showing images and videos
 
-Any program on your Mac can put a file in the **Media** panel, including Claude Code's shell tool
-and commands inside tmux:
+When a line in the terminal names an image, video or PDF, Ghostty+ draws a preview under it, also
+inside tmux. Click it for Quick Look (full screen, playback, share and AirDrop). Programs need no
+changes. See [docs/ghostty-plus/inline-media.md](docs/ghostty-plus/inline-media.md); turn it off with
+`inline-media = false`. <kbd>⌘</kbd>-clicking such a path opens Quick Look too. SVG is not accepted.
 
-```sh
-ghostty-show screenshot.png demo.mp4
-```
-
-You can also <kbd>⌘</kbd>-click an image, video or PDF path in the terminal. Click an item for Quick
-Look (full screen, playback, share). Its menu saves it to Downloads without overwriting anything,
-shares it (AirDrop included), shows it in Finder or removes it from the list, and you can drag it out.
-The list points at your files, so a deleted file cannot be opened. SVG is not accepted.
-
-When run directly in a terminal (also inside tmux), `ghostty-show` draws the picture right there;
-for videos and PDFs it draws a preview frame. Output captured by a tool such as Claude Code cannot
-be drawn, so there it only appears in the Media panel.
-
-`scripts/install-mac.sh` installs `ghostty-show` to `~/.local/bin`. With the downloaded app, copy
-[`scripts/ghostty-show`](scripts/ghostty-show) there yourself. To have Claude Code use it, add a line
-like "show me images and videos with `ghostty-show FILE`" to your `CLAUDE.md`.
+`ghostty-show FILE...` shows a file by name: directly in a terminal it draws it, and in captured
+output it prints the full path, which gets a preview. `scripts/install-mac.sh` installs it to
+`~/.local/bin`.
 
 ## Install
 

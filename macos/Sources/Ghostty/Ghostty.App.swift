@@ -816,7 +816,6 @@ extension Ghostty {
             // A Cmd-clicked image, video or PDF path opens in Quick Look, which runs nothing.
             if action.kind == .unknown, url.isFileURL, let media = MediaStore.validated(url.path) {
                 Task { @MainActor in
-                    MediaStore.shared.add(media)
                     MediaStore.shared.preview(media)
                 }
                 return true

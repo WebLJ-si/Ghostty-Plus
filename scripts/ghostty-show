@@ -1,11 +1,8 @@
 #!/bin/sh
-# ghostty-show (Ghostty+): show images, videos and PDFs in the terminal and the Media panel.
-# Works without a terminal (Claude Code, tmux): it leaves a note in a folder the app watches.
+# ghostty-show (Ghostty+): show images, videos and PDFs in the terminal.
+# Without a terminal (Claude Code) it prints the path, and Ghostty+ draws the picture under it.
 set -eu
 [ $# -gt 0 ] || { echo "usage: ghostty-show FILE..." >&2; exit 2; }
-inbox="$HOME/Library/Application Support/Ghostty+/Media Inbox"
-umask 077
-mkdir -p "$inbox"
 # Draws the file in the terminal with the Kitty graphics protocol (videos and PDFs: a preview frame).
 # Unicode placeholders are used because they also survive tmux.
 inline() {
@@ -60,13 +57,9 @@ for file in "$@"; do
   fi
   case $(printf %s "$file" | tr '[:upper:]' '[:lower:]') in
     *.png | *.jpg | *.jpeg | *.gif | *.webp | *.heic | *.tif | *.tiff | *.bmp | *.avif | *.mp4 | *.mov | *.m4v | *.avi | *.pdf) ;;
-    *) echo "ghostty-show: not an image, video or PDF type the panel is sure to accept: $file" >&2 ;;
+    *) echo "ghostty-show: not an image, video or PDF type that can surely be shown: $file" >&2 ;;
   esac
   case $file in /*) path=$file ;; *) path=$PWD/$file ;; esac
-  # Written under a dot name, then renamed, so the app never reads half a note.
-  note=$(mktemp "$inbox/.note.XXXXXXXX")
-  printf %s "$path" > "$note"
-  mv "$note" "$inbox/${note##*/.note.}"
-  [ ! -t 1 ] || inline "$path"
+  if [ -t 1 ]; then inline "$path"; else printf '%s\n' "$path"; fi
 done
 exit $status
