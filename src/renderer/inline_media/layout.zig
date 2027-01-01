@@ -44,84 +44,49 @@ pub fn build(out: []Entry, gaps: []Gap, blank_tail: usize, offset: usize, at_bot
     }
     const skip = @min(total -| blank_tail, offset);
 
-    emit(out, gaps, &@splat(false), skip);
+    emit(out, gaps, skip);
     return skip;
 }
 
-/// The alternate screen has no scrollback, so whatever leaves the screen is
-/// unseen until the picture goes. Gaps are capped at a third of the screen,
-/// empty rows below the first picture are given up first, and only then are top
-/// rows pushed off, never past the cursor. The bottom rows (status bars, input
-/// boxes) stay where they are. Returns as `build` does.
-///
-/// A picture whose own line would be pushed off is left out rather than hide
-/// more rows to show a part of it.
-pub fn buildAlt(out: []Entry, gaps: []Gap, blank: []const bool, cursor: ?u16) usize {
-    var wanted: [max_pictures]u8 = undefined;
-    for (gaps, wanted[0..gaps.len]) |g, *w| w.* = g.rows;
+/// Where a picture is laid over a program's screen, in cells of its pane.
+pub const Spot = struct {
+    row: u16,
+    rows: u16,
+    cols: u16,
+    /// Hug the right edge of the pane, to cover less text.
+    right: bool,
+};
 
-    var first: usize = 0;
-    while (first < gaps.len) : (first += 1) {
-        for (gaps[first..], wanted[first..gaps.len]) |*g, w| g.rows = w;
-        const skip = tryAlt(out, gaps, first, blank, cursor);
-        // Drops are all below the first anchor, so its index is its row.
-        if (skip <= gaps[first].anchor) return skip;
-        gaps[first].rows = 0;
-    }
-    emit(out, gaps, &@splat(false), 0);
-    return 0;
+/// A program owns the screen, so no rows can move (a gap would cross every
+/// pane). `free` of the `below` pane rows under the path are empty. With enough
+/// room the picture goes there; otherwise a small one covers the right side,
+/// below the path or, at the bottom of a pane, above it.
+pub fn overlay(anchor: u16, cols: u16, above: u16, below: u16, free: u16, max_picture: u16) ?Spot {
+    const min_free = 4;
+    const small = @min(6, max_picture);
+    if (free >= min_free) return .{ .row = anchor + 1, .rows = @min(free, max_picture), .cols = cols, .right = false };
+    const half = cols / 2;
+    if (half == 0) return null;
+    const under = @min(below, small);
+    const over = @min(above, small);
+    if (under >= 3 and under >= over) return .{ .row = anchor + 1, .rows = under, .cols = half, .right = true };
+    if (over < 3) return null;
+    return .{ .row = anchor - over, .rows = over, .cols = half, .right = true };
 }
 
-/// `buildAlt` for the pictures from `first` on.
-fn tryAlt(out: []Entry, gaps: []Gap, first: usize, blank: []const bool, cursor: ?u16) usize {
-    const keep: usize = cursor orelse out.len;
-    var removable: usize = 0;
-    var below_cursor: usize = 0;
-    for (blank, 0..) |b, y| {
-        if (!b or y <= gaps[first].anchor or y == keep) continue;
-        removable += 1;
-        if (y > keep) below_cursor += 1;
-    }
-
-    var total: usize = 0;
-    for (gaps) |g| total += g.rows;
-    var excess = total -| @min(out.len / 3, keep + below_cursor);
-    for (gaps) |*g| {
-        const cut: u8 = @intCast(@min(excess, g.rows));
-        g.rows -= cut;
-        excess -= cut;
-        total -= cut;
-    }
-
-    var drop: [max_rows]bool = @splat(false);
-    var dropped: usize = 0;
-    var y = blank.len;
-    while (y > 0 and dropped < total) {
-        y -= 1;
-        if (!blank[y] or y <= gaps[first].anchor or y == keep) continue;
-        drop[y] = true;
-        dropped += 1;
-    }
-
-    emit(out, gaps, &drop, total - dropped);
-    return total - dropped;
-}
-
-/// Writes the combined list of rows and gaps into `out`, leaving out the rows
-/// marked in `drop` and then the first `skip` entries.
-fn emit(out: []Entry, gaps: []const Gap, drop: *const [max_rows]bool, skip: usize) void {
+/// Writes the combined list of rows and gaps into `out`, leaving out the first
+/// `skip` entries.
+fn emit(out: []Entry, gaps: []const Gap, skip: usize) void {
     var v: usize = 0; // index in the combined list
     var n: usize = 0; // entries written
     var gi: usize = 0;
     var src: u16 = 0;
     while (n < out.len) : (src += 1) {
-        if (src >= max_rows or !drop[src]) {
-            if (v >= skip) {
-                out[n] = .{ .src = src };
-                n += 1;
-            }
-            v += 1;
+        if (v >= skip) {
+            out[n] = .{ .src = src };
+            n += 1;
         }
+        v += 1;
         while (gi < gaps.len and gaps[gi].anchor == src) : (gi += 1) {
             for (0..gaps[gi].rows) |slice| {
                 if (v >= skip and n < out.len) {
@@ -297,37 +262,13 @@ test "inline media: row map" {
     try testing.expectEqual(2, out[0].slice);
 }
 
-test "inline media: alternate screen map" {
+test "inline media: overlay on a program's screen" {
     const testing = std.testing;
-    var out: [9]Entry = undefined;
-    const src = struct {
-        fn of(entries: []const Entry, want: []const u16) !void {
-            for (entries, want) |e, w| try testing.expectEqual(w, e.src);
-        }
-    };
-    const full: [9]bool = @splat(false);
-
-    // A line near the top of a full screen gets no picture at all.
-    var d = [_]Gap{.{ .anchor = 0, .rows = 3 }};
-    try testing.expectEqual(0, buildAlt(&out, &d, &full, 8));
-    try testing.expectEqual(0, d[0].rows);
-    try src.of(&out, &.{ 0, 1, 2, 3, 4, 5, 6, 7, 8 });
-
-    // Full screen: top rows go, capped at a third, the bottom row stays last.
-    var a = [_]Gap{.{ .anchor = 6, .rows = 5 }};
-    try testing.expectEqual(3, buildAlt(&out, &a, &full, 8));
-    try testing.expectEqual(3, a[0].rows);
-    try src.of(&out, &.{ 3, 4, 5, 6, 6, 6, 6, 7, 8 });
-
-    // Empty rows above a status bar are used first, so nothing leaves the top.
-    var blank: [9]bool = @splat(false);
-    for (3..8) |y| blank[y] = true;
-    var b = [_]Gap{.{ .anchor = 1, .rows = 3 }};
-    try testing.expectEqual(0, buildAlt(&out, &b, &blank, 2));
-    try src.of(&out, &.{ 0, 1, 1, 1, 1, 2, 3, 4, 8 });
-
-    // The cursor row is never pushed off.
-    var c = [_]Gap{.{ .anchor = 2, .rows = 3 }};
-    try testing.expectEqual(1, buildAlt(&out, &c, &full, 1));
-    try testing.expectEqual(1, out[0].src);
+    // Empty rows under the path: full pane width.
+    try testing.expectEqual(Spot{ .row = 3, .rows = 8, .cols = 40, .right = false }, overlay(2, 40, 2, 20, 8, 12).?);
+    // Text under the path: small, on the right.
+    try testing.expectEqual(Spot{ .row = 3, .rows = 6, .cols = 20, .right = true }, overlay(2, 40, 2, 20, 1, 12).?);
+    // Little room under the path: above it.
+    try testing.expectEqual(Spot{ .row = 14, .rows = 6, .cols = 20, .right = true }, overlay(20, 40, 20, 1, 0, 12).?);
+    try testing.expectEqual(null, overlay(1, 40, 1, 2, 2, 12));
 }

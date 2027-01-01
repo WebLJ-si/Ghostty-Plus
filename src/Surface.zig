@@ -4018,6 +4018,7 @@ pub fn mouseButtonCallback(
             pos.y,
             self.size.padding.left,
             self.size.padding.top,
+            self.size.cell.width,
             self.size.cell.height,
         );
         if (action == .press) {

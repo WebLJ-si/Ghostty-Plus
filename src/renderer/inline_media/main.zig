@@ -22,6 +22,9 @@ pub const Picture = struct {
     /// Drawn size in surface pixels.
     width: u32 = 0,
     height: u32 = 0,
+    /// Column and row it is laid over, on a program's screen. Null: it has its
+    /// own gap in `View.rows`.
+    at: ?[2]u16 = null,
 };
 
 /// The current display map, shared by the renderer (writer) and the surface's
@@ -83,6 +86,7 @@ pub const View = struct {
         y: f64,
         padding_left: u32,
         padding_top: u32,
+        cell_width: u32,
         cell_height: u32,
     ) ?[:0]const u8 {
         const rx = x - @as(f64, @floatFromInt(padding_left));
@@ -92,13 +96,23 @@ pub const View = struct {
 
         self.lock();
         defer self.unlock();
-        const row: usize = @intFromFloat(@min(ry / ch, max_rows));
-        if (row >= self.len) return null;
-        const e = self.rows[row];
-        if (e.pic == layout.none) return null;
-        const p = self.pictures[e.pic];
-        const inside = @as(f64, @floatFromInt(e.slice)) * ch + @mod(ry, ch);
-        if (rx >= @as(f64, @floatFromInt(p.width)) or inside >= @as(f64, @floatFromInt(p.height))) return null;
+        const p = p: {
+            for (self.pictures) |p| {
+                const at = p.at orelse continue;
+                const px = rx - @as(f64, @floatFromInt(at[0] * cell_width));
+                const py = ry - @as(f64, @floatFromInt(at[1])) * ch;
+                if (px >= 0 and py >= 0 and px < @as(f64, @floatFromInt(p.width)) and
+                    py < @as(f64, @floatFromInt(p.height))) break :p p;
+            }
+            const row: usize = @intFromFloat(@min(ry / ch, max_rows));
+            if (row >= self.len) return null;
+            const e = self.rows[row];
+            if (e.pic == layout.none) return null;
+            const p = self.pictures[e.pic];
+            const inside = @as(f64, @floatFromInt(e.slice)) * ch + @mod(ry, ch);
+            if (rx >= @as(f64, @floatFromInt(p.width)) or inside >= @as(f64, @floatFromInt(p.height))) return null;
+            break :p p;
+        };
         @memcpy(buf[0..p.path.len], p.path);
         buf[p.path.len] = 0;
         return buf[0..p.path.len :0];
@@ -110,6 +124,7 @@ pub const View = struct {
         const had = self.len != 0;
         self.len = 0;
         self.skip = 0;
+        self.pictures = @splat(.{});
         return had;
     }
 };
@@ -159,39 +174,41 @@ pub const Renderer = struct {
         found.scan(state, t, managed, cell_width, cell_height);
         if (found.len == 0) return view.clear();
 
-        var gaps: [layout.max_pictures]layout.Gap = undefined;
-        for (gaps[0..found.len], found.gaps[0..found.len]) |*dst, src| dst.* = src;
-
-        var wanted: [layout.max_pictures]u8 = undefined;
-        for (wanted[0..found.len], gaps[0..found.len]) |*dst, g| dst.* = g.rows;
-
         const screen = t.screens.active;
         var rows: [max_rows]layout.Entry = undefined;
         const skip = skip: {
             const out = rows[0..state.rows];
+            // Overlaid pictures move no rows.
+            if (managed) {
+                for (out, 0..) |*e, y| e.* = .{ .src = @intCast(y) };
+                break :skip 0;
+            }
+
+            var gaps: [layout.max_pictures]layout.Gap = undefined;
             const list = gaps[0..found.len];
+            @memcpy(list, found.gaps[0..found.len]);
             const cursor: ?u16 = if (state.cursor.viewport) |v| v.y else null;
             var blank: [max_rows]bool = undefined;
             for (blank[0..state.rows], state.row_data.items(.cells)[0..state.rows]) |*b, *cells| {
                 b.* = isBlank(cells.items(.raw));
             }
-            if (managed) break :skip layout.buildAlt(out, list, blank[0..state.rows], cursor);
-            break :skip layout.build(
+            const skip = layout.build(
                 out,
                 list,
                 blankTail(blank[0..state.rows], cursor orelse 0),
                 screen.pages.scrollbar().offset,
                 screen.viewportIsBottom(),
             );
-        };
 
-        // A shrunk gap gets a smaller picture, not a cropped one.
-        for (found.pictures[0..found.len], gaps[0..found.len], wanted[0..found.len]) |*p, g, want| {
-            const limit = @as(u32, g.rows) * cell_height;
-            if (g.rows == want or p.height <= limit) continue;
-            p.width = @intCast(@as(u64, p.width) * limit / p.height);
-            p.height = limit;
-        }
+            // A shrunk gap gets a smaller picture, not a cropped one.
+            for (found.pictures[0..found.len], list, found.gaps[0..found.len]) |*p, g, want| {
+                const limit = @as(u32, g.rows) * cell_height;
+                if (g.rows == want.rows or p.height <= limit) continue;
+                p.width = @intCast(@as(u64, p.width) * limit / p.height);
+                p.height = limit;
+            }
+            break :skip skip;
+        };
 
         view.lock();
         defer view.unlock();
@@ -202,7 +219,8 @@ pub const Renderer = struct {
         for (0..layout.max_pictures) |i| {
             const new: Picture = if (i < found.len) found.pictures[i] else .{};
             const old = &view.pictures[i];
-            if (old.id != new.id or old.width != new.width or old.height != new.height) changed = true;
+            if (old.id != new.id or old.width != new.width or old.height != new.height or
+                !std.meta.eql(old.at, new.at)) changed = true;
             old.* = new;
             if (i < found.len) {
                 const path = new.path;
@@ -255,7 +273,14 @@ pub const Renderer = struct {
             var end = row + 1;
             while (end < view.len and view.rows[end].pic == e.pic) end += 1;
             defer row = end;
-            self.place(alloc, view.pictures[e.pic], row, e.slice, end - row) catch |err| {
+            self.place(alloc, view.pictures[e.pic], 0, row, e.slice, end - row) catch |err| {
+                std.log.scoped(.inline_media).warn("error placing picture err={}", .{err});
+            };
+        }
+
+        for (view.pictures) |p| {
+            const at = p.at orelse continue;
+            self.place(alloc, p, at[0], at[1], 0, view.len - at[1]) catch |err| {
                 std.log.scoped(.inline_media).warn("error placing picture err={}", .{err});
             };
         }
@@ -265,6 +290,7 @@ pub const Renderer = struct {
         self: *Renderer,
         alloc: Allocator,
         p: Picture,
+        col: u16,
         row: usize,
         first_slice: u32,
         count: usize,
@@ -293,7 +319,7 @@ pub const Renderer = struct {
         try self.images.kitty_placements.append(alloc, .{
             .image_id = id,
             .layer = .above_text,
-            .x = 0,
+            .x = col,
             .y = @intCast(row),
             .z = 0,
             .width = p.width,
@@ -325,6 +351,67 @@ fn blankTail(blank: []const bool, cursor: usize) usize {
     return n;
 }
 
+/// Whether the cell is part of a pane border: a vertical line at least a third
+/// of the screen tall (shorter ones are trees and boxes inside a pane).
+fn isBorder(state: *const terminal.RenderState, y: usize, x: usize) bool {
+    const cells = state.row_data.items(.cells);
+    const vertical = struct {
+        fn at(raw: terminal.page.Cell) bool {
+            if (!raw.hasText()) return false;
+            return switch (raw.codepoint()) {
+                0x2502, 0x2503, 0x2551, 0x251C, 0x2524, 0x253C, 0x2523, 0x252B, 0x254B => true,
+                else => false,
+            };
+        }
+    }.at;
+    if (!vertical(cells[y].items(.raw)[x])) return false;
+    var top = y;
+    while (top > 0 and vertical(cells[top - 1].items(.raw)[x])) top -= 1;
+    var bottom = y + 1;
+    while (bottom < state.rows and vertical(cells[bottom].items(.raw)[x])) bottom += 1;
+    return bottom - top >= @max(5, state.rows / 3);
+}
+
+/// Finds room for a picture named on row `anchor` of the pane in columns
+/// `left..right`. Horizontal rules (pane borders, input boxes) and the cursor
+/// bound it.
+fn spotIn(
+    state: *const terminal.RenderState,
+    anchor: u16,
+    left: u16,
+    right: u16,
+    max_picture: u16,
+) ?layout.Spot {
+    const cells = state.row_data.items(.cells);
+    const cursor: ?u16 = cursor: {
+        const v = state.cursor.viewport orelse break :cursor null;
+        break :cursor if (v.x >= left and v.x < right) v.y else null;
+    };
+    const stop = struct {
+        fn at(row: []const terminal.page.Cell, cur: ?u16, y: usize) bool {
+            if (cur) |c| if (c == y) return true;
+            for (row[0..@min(row.len, 2)]) |raw| {
+                if (!raw.hasText()) return false;
+                if (raw.codepoint() != 0x2500 and raw.codepoint() != 0x2501) return false;
+            }
+            return true;
+        }
+    }.at;
+
+    var top: u16 = anchor;
+    while (top > 0 and !stop(cells[top - 1].items(.raw)[left..right], cursor, top - 1)) top -= 1;
+    var below: u16 = 0;
+    var free: u16 = 0;
+    var y: usize = anchor + 1;
+    while (y < state.rows) : (y += 1) {
+        const row = cells[y].items(.raw)[left..right];
+        if (stop(row, cursor, y)) break;
+        if (free == below and isBlank(row)) free += 1;
+        below += 1;
+    }
+    return layout.overlay(anchor, right - left, anchor - top, below, free, max_picture);
+}
+
 /// The pictures named by the visible lines.
 const Found = struct {
     len: usize = 0,
@@ -350,29 +437,42 @@ const Found = struct {
             var start = end - 1;
             while (start > 0 and rows.items(.raw)[start - 1].wrap) start -= 1;
             defer end = start;
-            // On a program's screen the last line is a status bar or input
-            // box; a picture below it would move it off the bottom.
+            // On a program's screen the last line is a status bar.
             if (managed and end == state.rows) continue;
 
-            len = 0;
-            for (start..end) |y| {
-                const cells = rows.items(.cells)[y].slice();
-                for (cells.items(.raw), cells.items(.grapheme)) |raw, grapheme| {
-                    if (raw.wide == .spacer_head or raw.wide == .spacer_tail) continue;
-                    var ch: u21 = if (raw.hasText()) raw.codepoint() else ' ';
-                    // Box drawing (tmux pane borders, TUI frames) ends a path.
-                    if (ch >= 0x2500 and ch <= 0x257F) ch = '|';
-                    append(&line, &len, ch);
-                    if (raw.content_tag == .codepoint_grapheme) {
-                        for (grapheme) |cp| append(&line, &len, cp);
+            // A program's screen may hold panes side by side, each with its
+            // own text. Read them one at a time.
+            const anchor: u16 = @intCast(end - 1);
+            var left: u16 = 0;
+            while (left < state.cols) {
+                var right: u16 = left;
+                while (right < state.cols and !(managed and isBorder(state, anchor, right))) right += 1;
+                defer left = right + 1;
+                if (right == left) continue;
+
+                // Only a pane as wide as the screen has real soft wraps.
+                const whole = left == 0 and right == state.cols;
+                len = 0;
+                for (if (whole) start else anchor..end) |y| {
+                    const cells = rows.items(.cells)[y].slice();
+                    for (cells.items(.raw)[left..right], cells.items(.grapheme)[left..right]) |raw, grapheme| {
+                        if (raw.wide == .spacer_head or raw.wide == .spacer_tail) continue;
+                        var ch: u21 = if (raw.hasText()) raw.codepoint() else ' ';
+                        // Box drawing (TUI frames) ends a path.
+                        if (ch >= 0x2500 and ch <= 0x257F) ch = '|';
+                        append(&line, &len, ch);
+                        if (raw.content_tag == .codepoint_grapheme) {
+                            for (grapheme) |cp| append(&line, &len, cp);
+                        }
                     }
                 }
-            }
 
-            var it: layout.Candidates = .{ .line = line[0..len] };
-            while (it.next()) |candidate| {
-                if (self.len == layout.max_pictures) break;
-                self.add(candidate, @intCast(end - 1), state, t, cell_width, cell_height);
+                var it: layout.Candidates = .{ .line = line[0..len] };
+                while (it.next()) |candidate| {
+                    if (self.len == layout.max_pictures) break;
+                    const pane: ?[2]u16 = if (managed) .{ left, right } else null;
+                    self.add(candidate, anchor, pane, state, t, cell_width, cell_height);
+                }
             }
         }
 
@@ -390,6 +490,8 @@ const Found = struct {
         self: *Found,
         candidate: []const u8,
         anchor: u16,
+        /// Columns of the pane naming it, on a program's screen.
+        pane: ?[2]u16,
         state: *const terminal.RenderState,
         t: *const terminal.Terminal,
         cell_width: u32,
@@ -401,15 +503,40 @@ const Found = struct {
         for (self.pictures[0..self.len]) |p| if (std.mem.eql(u8, p.path, path)) return;
         const image = cache.lookup(path) orelse return;
 
-        const rows_max: u32 = @min(max_picture_rows, state.rows / 2);
+        var max_cols: u32 = state.cols;
+        var max_high: u32 = @min(max_picture_rows, state.rows / 2);
+        var spot: ?layout.Spot = null;
+        if (pane) |p| {
+            const s = spotIn(state, anchor, p[0], p[1], @intCast(max_high)) orelse return;
+            spot = s;
+            max_cols = s.cols;
+            max_high = s.rows;
+        }
         const scale: f64 = @min(
             1.0,
-            @as(f64, @floatFromInt(state.cols * cell_width)) / @as(f64, @floatFromInt(image.width)),
-            @as(f64, @floatFromInt(rows_max * cell_height)) / @as(f64, @floatFromInt(image.height)),
+            @as(f64, @floatFromInt(max_cols * cell_width)) / @as(f64, @floatFromInt(image.width)),
+            @as(f64, @floatFromInt(max_high * cell_height)) / @as(f64, @floatFromInt(image.height)),
         );
         const width: u32 = @intFromFloat(@as(f64, @floatFromInt(image.width)) * scale);
         const height: u32 = @intFromFloat(@as(f64, @floatFromInt(image.height)) * scale);
         if (width == 0 or height == 0) return;
+        const cols_used = std.math.divCeil(u32, width, cell_width) catch unreachable;
+        const rows_used = std.math.divCeil(u32, height, cell_height) catch unreachable;
+
+        var at: ?[2]u16 = null;
+        if (spot) |s| {
+            const p = pane.?;
+            const col: u16 = if (s.right) @intCast(p[1] - cols_used) else p[0];
+            // Never stack two pictures; the later mention was placed first.
+            for (self.pictures[0..self.len]) |o| {
+                const q = o.at.?;
+                const q_cols = std.math.divCeil(u32, o.width, cell_width) catch unreachable;
+                const q_rows = std.math.divCeil(u32, o.height, cell_height) catch unreachable;
+                if (col < q[0] + q_cols and q[0] < col + cols_used and
+                    s.row < q[1] + q_rows and q[1] < s.row + rows_used) return;
+            }
+            at = .{ col, s.row };
+        }
 
         self.pictures[self.len] = .{
             .path = path,
@@ -418,10 +545,11 @@ const Found = struct {
             .image_height = image.height,
             .width = width,
             .height = height,
+            .at = at,
         };
         self.gaps[self.len] = .{
             .anchor = anchor,
-            .rows = @intCast(std.math.divCeil(u32, height, cell_height) catch unreachable),
+            .rows = @intCast(rows_used),
         };
         self.len += 1;
     }
@@ -447,7 +575,32 @@ test "inline media: mouse positions follow the drawn rows" {
     try testing.expectEqual(15.0, view.remapPixelY(5.0, 2, 10));
 
     var buf: [std.fs.max_path_bytes + 1]u8 = undefined;
-    try testing.expectEqualStrings("/a.png", view.pictureAt(&buf, 5, 25, 0, 0, 10).?);
-    try testing.expectEqual(null, view.pictureAt(&buf, 15, 25, 0, 0, 10));
-    try testing.expectEqual(null, view.pictureAt(&buf, 5, 5, 0, 0, 10));
+    try testing.expectEqualStrings("/a.png", view.pictureAt(&buf, 5, 25, 0, 0, 1, 10).?);
+    try testing.expectEqual(null, view.pictureAt(&buf, 15, 25, 0, 0, 1, 10));
+    try testing.expectEqual(null, view.pictureAt(&buf, 5, 5, 0, 0, 1, 10));
+    // Laid over column 20, row 1.
+    view.pictures[1] = .{ .path = "/b.png", .width = 10, .height = 8, .at = .{ 20, 1 } };
+    try testing.expectEqualStrings("/b.png", view.pictureAt(&buf, 25, 15, 0, 0, 1, 10).?);
+    try testing.expectEqual(null, view.pictureAt(&buf, 19, 15, 0, 0, 1, 10));
+}
+
+test "inline media: a picture stays inside its pane" {
+    const testing = std.testing;
+    const alloc = testing.allocator;
+    var t = try terminal.Terminal.init(testing.io, alloc, .{ .cols = 21, .rows = 12 });
+    defer t.deinit(alloc);
+    var stream = t.vtStream();
+    defer stream.deinit();
+    for (0..12) |y| {
+        stream.nextSlice(if (y == 2) "text      \u{2502}/a.png" else "text      \u{2502}");
+        if (y < 11) stream.nextSlice("\r\n");
+    }
+    stream.nextSlice("\x1b[1;1H");
+    var state: terminal.RenderState = .empty;
+    defer state.deinit(alloc);
+    try state.update(alloc, &t);
+
+    try testing.expect(isBorder(&state, 2, 10));
+    const spot = spotIn(&state, 2, 11, 21, 6).?;
+    try testing.expectEqual(layout.Spot{ .row = 3, .rows = 6, .cols = 10, .right = false }, spot);
 }

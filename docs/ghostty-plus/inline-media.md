@@ -33,23 +33,18 @@ scrollback, rows are cut from the bottom instead.
 
 A program owns the screen when it uses the alternate screen **or has mouse reporting on**.
 The second test matters: with `set -ag terminal-overrides ",xterm*:smcup@:rmcup@"` tmux
-never enters the alternate screen. Such a screen can't be scrolled back, so
-(`layout.buildAlt`):
+never enters the alternate screen. There no rows move (a gap would run across every
+pane). The picture is **laid over** the pane that names it (`layout.overlay`):
 
-- All gaps together are at most a third of the screen.
-- Empty rows below the first picture are given up first, so status bars, input boxes and
-  usually all text stay. Then top rows are hidden until the picture leaves the screen.
-- The cursor row is never hidden, and a path on the bottom line (status bar, pane title)
-  gets no picture.
-- A picture whose own line would be hidden is left out.
+- A pane ends at vertical lines at least a third of the screen tall, and at horizontal
+  rules (pane borders, Claude Code's input box) and the cursor row.
+- With 4 or more empty rows under the path, it goes there, as wide as the pane allows.
+- Otherwise a small one (6 rows, half the pane) covers the right side under the path,
+  or above it when there is more room there (a path near the bottom of the pane).
+- A path on the bottom line (status bar) gets no picture.
 
 With tmux `mouse off` *and* the alternate screen disabled, tmux looks like a plain shell
-and the plain-screen rules apply.
-
-**Side-by-side panes:** the terminal sees one screen, so a gap runs across all panes and
-splits the border between them. A full pane beside yours leaves no empty rows, so the top
-of both is hidden; a picture near the top is left out. Box-drawing borders end a path, but
-a path wrapped inside a narrow pane is not found.
+and the plain-screen rules apply, including the gap across panes.
 
 **Relative paths in tmux** resolve against the directory tmux was started in (the last
 OSC 7 the terminal saw), not the pane's own. Print absolute paths if you `cd` inside tmux.
@@ -60,7 +55,7 @@ and reloaded if its modification date changed.
 ## Limits
 
 - On by default in vim, less and other full-screen programs too (`primary` turns that off).
-- A path that a program hard-wraps over two lines is not found.
+- A path wrapped over two lines by a program, or inside a narrow pane, is not found.
 - Unquoted paths with spaces are found only if they start with `/` or `~/`.
 - Scrolling is line based: a picture leaving the bottom edge disappears as a block.
 - A Kitty image that spans a gap is moved by its top row, not split.
