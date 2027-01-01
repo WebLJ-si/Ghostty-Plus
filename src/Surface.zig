@@ -4011,9 +4011,7 @@ pub fn mouseButtonCallback(
     // goes no further. Releases of drags that started elsewhere pass through.
     if (button == .left) {
         const pos = try self.rt_surface.getCursorPos();
-        var path_buf: [std.fs.max_path_bytes + 1]u8 = undefined;
-        const path = self.renderer_state.inline_media.pictureAt(
-            &path_buf,
+        const picture = self.renderer_state.inline_media.pictureAt(
             pos.x,
             pos.y,
             self.size.padding.left,
@@ -4022,11 +4020,11 @@ pub fn mouseButtonCallback(
             self.size.cell.height,
         );
         if (action == .press) {
-            self.mouse.inline_media_press = path != null;
-            if (path != null) return true;
+            self.mouse.inline_media_press = picture != null;
+            if (picture != null) return true;
         } else if (self.mouse.inline_media_press) {
             self.mouse.inline_media_press = false;
-            if (path) |p| if (rendererpkg.inline_media.cache.callbacks) |cb| cb.open(p.ptr);
+            if (picture) |i| self.renderer_state.inline_media.open(i);
             return true;
         }
     }

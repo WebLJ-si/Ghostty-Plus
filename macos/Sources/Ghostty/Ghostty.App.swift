@@ -813,10 +813,10 @@ extension Ghostty {
                 url = URL(filePath: expandedPath)
             }
 
-            // A Cmd-clicked image, video or PDF path opens in Quick Look, which runs nothing.
+            // A Cmd-clicked image, video or PDF path opens in the viewer, which runs nothing.
             if action.kind == .unknown, url.isFileURL, let media = MediaStore.validated(url.path) {
                 Task { @MainActor in
-                    MediaStore.shared.preview(media)
+                    MediaViewer.show([media], index: 0)
                 }
                 return true
             }

@@ -2,7 +2,10 @@
 
 When a visible line names an existing image, video or PDF, Ghostty+ opens a gap below
 that line and draws a preview there (at most 12 rows, at most half the screen).
-Click it for Quick Look. Programs need no changes.
+Paths named within 3 lines of each other share one **gallery row** (6 rows high).
+Click a picture for the **viewer** inside the window: pinch, Cmd-scroll, `+`/`-`/`0` or
+double-click to zoom, drag to pan, arrows or the thumbnail strip to step through every
+picture on screen, Esc or ✕ to return. Programs need no changes.
 
 This is a **display-only** transform. The grid, PTY size, cursor addressing and
 scrollback are untouched; only what gets drawn (and where the mouse lands) changes.
@@ -18,7 +21,7 @@ registers no loader, the display map is empty and rendering is as upstream.
    paths are resolved against the OSC 7 pwd.
 2. Unknown paths are handed to the app (`InlineMedia.swift`), which checks them with
    `MediaStore.validated` and makes a thumbnail on a background queue. Terminal output
-   is untrusted: files are only thumbnailed or shown in Quick Look, never opened.
+   is untrusted: files are only thumbnailed or shown in the viewer (`MediaViewer.swift`), never opened.
 3. `layout.build` produces the display map: each drawn row is either a terminal row or
    a slice of a picture. `rebuildCells` draws through it.
 4. The same map converts positions: cursor, preedit, Kitty placements, IME point,
@@ -38,9 +41,10 @@ pane). The picture is **laid over** the pane that names it (`layout.overlay`):
 
 - A pane ends at vertical lines at least a third of the screen tall, and at horizontal
   rules (pane borders, Claude Code's input box) and the cursor row.
-- With 4 or more empty rows under the path, it goes there, as wide as the pane allows.
-- Otherwise a small one (6 rows, half the pane) covers the right side under the path,
-  or above it when there is more room there (a path near the bottom of the pane).
+- With 4 or more empty rows under the latest path, pictures go there: one large, several
+  as a gallery row. Nothing is covered.
+- Otherwise they become a strip of small ones (4 rows, at most half the pane) in the
+  pane section's top right corner. It covers some text but does not move with it.
 - A path on the bottom line (status bar) gets no picture.
 
 With tmux `mouse off` *and* the alternate screen disabled, tmux looks like a plain shell
@@ -60,7 +64,7 @@ and reloaded if its modification date changed.
 - Scrolling is line based: a picture leaving the bottom edge disappears as a block.
 - A Kitty image that spans a gap is moved by its top row, not split.
 - A file that appears after its name was printed shows up at the next redraw after 2 s.
-- At most 8 pictures on screen; a file named twice is drawn at its latest mention.
+- At most 32 pictures on screen (a row or strip shows those that fit, newest first; the viewer has all); a file named twice is drawn at its latest mention.
 - Transparent pictures are flattened onto white.
 
 ## Upstream files touched

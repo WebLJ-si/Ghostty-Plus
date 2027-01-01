@@ -4,12 +4,16 @@ import QuickLookThumbnailing
 
 /// ghostty+ inline-media: makes the pictures the terminal renderer draws between lines.
 /// Paths come from terminal output, so they are untrusted: they pass `MediaStore.validated`
-/// and are only ever thumbnailed or shown in Quick Look.
+/// and are only ever thumbnailed or shown in `MediaViewer`.
 enum InlineMedia {
     static func start() {
         ghostty_inline_media_set_callbacks(
             { path, cached in InlineMedia.load(String(cString: path), cached: cached) },
-            { path in InlineMedia.open(String(cString: path)) })
+            { paths, count, index in
+                // The strings are only valid during this call.
+                let list = (0..<count).compactMap { paths?[$0].map { String(cString: $0) } }
+                InlineMedia.open(list, index: index)
+            })
     }
 
     /// Serial, so `decoded` needs no lock.
@@ -66,10 +70,12 @@ enum InlineMedia {
         }
     }
 
-    private static func open(_ path: String) {
+    private static func open(_ paths: [String], index: Int) {
         DispatchQueue.main.async {
-            guard let url = MediaStore.validated(path) else { return NSSound.beep() }
-            MediaStore.shared.preview(url)
+            guard paths.indices.contains(index), let clicked = MediaStore.validated(paths[index])
+            else { return NSSound.beep() }
+            let urls = paths.compactMap { MediaStore.validated($0) }
+            MediaViewer.show(urls, index: urls.firstIndex(of: clicked) ?? 0)
         }
     }
 }

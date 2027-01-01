@@ -1213,7 +1213,9 @@ GHOSTTY_API bool ghostty_surface_process_exited(ghostty_surface_t);
 GHOSTTY_API bool ghostty_surface_cursor_is_at_prompt(ghostty_surface_t);
 // ghostty+ inline-media
 typedef void (*ghostty_inline_media_load_cb)(const char*, bool);
-typedef void (*ghostty_inline_media_open_cb)(const char*);
+typedef void (*ghostty_inline_media_open_cb)(const char* const* paths,
+                                             size_t count,
+                                             size_t index);
 GHOSTTY_API void ghostty_inline_media_set_callbacks(
     ghostty_inline_media_load_cb load,
     ghostty_inline_media_open_cb open);

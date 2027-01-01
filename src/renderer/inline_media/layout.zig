@@ -1,7 +1,7 @@
 //! ghostty+ inline-media: pure logic (path detection and the display-row map).
 const std = @import("std");
 
-pub const max_pictures = 8;
+pub const max_pictures = 32;
 pub const max_rows = 512;
 pub const none = std.math.maxInt(u8);
 
@@ -46,32 +46,6 @@ pub fn build(out: []Entry, gaps: []Gap, blank_tail: usize, offset: usize, at_bot
 
     emit(out, gaps, skip);
     return skip;
-}
-
-/// Where a picture is laid over a program's screen, in cells of its pane.
-pub const Spot = struct {
-    row: u16,
-    rows: u16,
-    cols: u16,
-    /// Hug the right edge of the pane, to cover less text.
-    right: bool,
-};
-
-/// A program owns the screen, so no rows can move (a gap would cross every
-/// pane). `free` of the `below` pane rows under the path are empty. With enough
-/// room the picture goes there; otherwise a small one covers the right side,
-/// below the path or, at the bottom of a pane, above it.
-pub fn overlay(anchor: u16, cols: u16, above: u16, below: u16, free: u16, max_picture: u16) ?Spot {
-    const min_free = 4;
-    const small = @min(6, max_picture);
-    if (free >= min_free) return .{ .row = anchor + 1, .rows = @min(free, max_picture), .cols = cols, .right = false };
-    const half = cols / 2;
-    if (half == 0) return null;
-    const under = @min(below, small);
-    const over = @min(above, small);
-    if (under >= 3 and under >= over) return .{ .row = anchor + 1, .rows = under, .cols = half, .right = true };
-    if (over < 3) return null;
-    return .{ .row = anchor - over, .rows = over, .cols = half, .right = true };
 }
 
 /// Writes the combined list of rows and gaps into `out`, leaving out the first
@@ -260,15 +234,4 @@ test "inline media: row map" {
     var e = [_]Gap{.{ .anchor = 0, .rows = 3 }};
     try testing.expectEqual(3, build(&out, &e, 0, 10, true));
     try testing.expectEqual(2, out[0].slice);
-}
-
-test "inline media: overlay on a program's screen" {
-    const testing = std.testing;
-    // Empty rows under the path: full pane width.
-    try testing.expectEqual(Spot{ .row = 3, .rows = 8, .cols = 40, .right = false }, overlay(2, 40, 2, 20, 8, 12).?);
-    // Text under the path: small, on the right.
-    try testing.expectEqual(Spot{ .row = 3, .rows = 6, .cols = 20, .right = true }, overlay(2, 40, 2, 20, 1, 12).?);
-    // Little room under the path: above it.
-    try testing.expectEqual(Spot{ .row = 14, .rows = 6, .cols = 20, .right = true }, overlay(20, 40, 20, 1, 0, 12).?);
-    try testing.expectEqual(null, overlay(1, 40, 1, 2, 2, 12));
 }

@@ -2132,7 +2132,7 @@ pub const CAPI = struct {
 
     export fn ghostty_inline_media_set_callbacks(
         load: *const fn ([*:0]const u8, bool) callconv(.c) void,
-        open: *const fn ([*:0]const u8) callconv(.c) void,
+        open: *const fn ([*]const [*:0]const u8, usize, usize) callconv(.c) void,
     ) void {
         inline_cache.callbacks = .{ .load = load, .open = open };
     }

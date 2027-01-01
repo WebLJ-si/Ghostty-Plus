@@ -42,9 +42,9 @@ cd {{project:folder}} && npm run dev
 ### Showing images and videos
 
 When a line in the terminal names an image, video or PDF, Ghostty+ draws a preview under it, also
-inside tmux. Click it for Quick Look (full screen, playback, share and AirDrop). Programs need no
-changes. See [docs/ghostty-plus/inline-media.md](docs/ghostty-plus/inline-media.md); turn it off with
-`inline-media = false`. <kbd>⌘</kbd>-clicking such a path opens Quick Look too. SVG is not accepted.
+inside tmux. Several pictures named close together form a gallery row. Click one for the viewer in
+the window: zoom, pan, step through the others, Esc or ✕ to go back. Programs need no changes. See [docs/ghostty-plus/inline-media.md](docs/ghostty-plus/inline-media.md); turn it off with
+`inline-media = false`. <kbd>⌘</kbd>-clicking such a path opens the viewer too. SVG is not accepted.
 
 `ghostty-show FILE...` shows a file by name: directly in a terminal it draws it, and in captured
 output it prints the full path, which gets a preview. `scripts/install-mac.sh` installs it to

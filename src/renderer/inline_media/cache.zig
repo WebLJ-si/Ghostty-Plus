@@ -5,7 +5,7 @@ const global = @import("../../global.zig");
 
 const alloc = std.heap.smp_allocator;
 const max_entries = 512;
-const max_ready = 32;
+const max_ready = 64;
 /// How often a file still on screen is checked again.
 const recheck_ms = 2000;
 
@@ -15,7 +15,8 @@ pub const Callbacks = struct {
     /// needs no answer.
     load: *const fn ([*:0]const u8, bool) callconv(.c) void,
     /// Open a clicked picture. Called on the main thread.
-    open: *const fn ([*:0]const u8) callconv(.c) void,
+    /// Gets every picture on screen and which one was clicked.
+    open: *const fn ([*]const [*:0]const u8, usize, usize) callconv(.c) void,
 };
 
 pub var callbacks: ?Callbacks = null;
